@@ -393,21 +393,33 @@ export const api = {
   },
 
   // --- Allowed Teachers ---
-  async getAllowedTeachers(): Promise<{id: string, email: string}[]> {
+  async getAllowedTeachers(): Promise<{id: string, email: string, name?: string, addedAt?: any}[]> {
     const path = 'allowed_teachers';
     try {
       const snapshot = await getDocs(collection(db, path));
-      return snapshot.docs.map(doc => ({ id: doc.id, email: doc.data().email }));
+      return snapshot.docs.map(doc => {
+        const data = doc.data();
+        return { 
+          id: doc.id, 
+          email: data.email, 
+          name: data.name, 
+          addedAt: data.addedAt 
+        };
+      });
     } catch (error) {
       handleFirestoreError(error, OperationType.LIST, path);
       throw error;
     }
   },
 
-  async addAllowedTeacher(email: string): Promise<void> {
+  async addAllowedTeacher(email: string, name: string): Promise<void> {
     const path = `allowed_teachers/${email}`;
     try {
-      await setDoc(doc(db, 'allowed_teachers', email), { email, addedAt: serverTimestamp() });
+      await setDoc(doc(db, 'allowed_teachers', email), { 
+        email, 
+        name,
+        addedAt: serverTimestamp() 
+      });
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, path);
       throw error;

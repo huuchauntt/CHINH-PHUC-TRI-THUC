@@ -9,6 +9,7 @@ import * as XLSX from 'xlsx';
 import { QRCodeSVG } from 'qrcode.react';
 import { getDirectMediaUrl } from '../lib/utils';
 import { logOut } from '../services/firebase';
+import GasGuideModal from '../components/GasGuideModal';
 
 export default function Admin() {
   const navigate = useNavigate();
@@ -29,6 +30,7 @@ export default function Admin() {
   const [isSaving, setIsSaving] = useState(false);
   const [gasUrl, setGasUrl] = useState(localStorage.getItem('GAS_URL') || '');
   const [showSettings, setShowSettings] = useState(false);
+  const [showGasGuide, setShowGasGuide] = useState(false);
   const [hasDraft, setHasDraft] = useState(false);
   const [editingQuizId, setEditingQuizId] = useState<string | null>(null);
 
@@ -160,8 +162,9 @@ export default function Admin() {
 
   // Teachers state
   const [isAllowed, setIsAllowed] = useState<boolean | null>(null);
-  const [allowedTeachers, setAllowedTeachers] = useState<{id: string, email: string}[]>([]);
+  const [allowedTeachers, setAllowedTeachers] = useState<{id: string, email: string, name?: string, addedAt?: any}[]>([]);
   const [newTeacherEmail, setNewTeacherEmail] = useState('');
+  const [newTeacherName, setNewTeacherName] = useState('');
   const [isLoadingTeachers, setIsLoadingTeachers] = useState(false);
 
   useEffect(() => {
@@ -235,9 +238,14 @@ export default function Admin() {
       alert('Vui lòng nhập email!');
       return;
     }
+    if (!newTeacherName.trim()) {
+      alert('Vui lòng nhập họ tên!');
+      return;
+    }
     try {
-      await api.addAllowedTeacher(newTeacherEmail.trim());
+      await api.addAllowedTeacher(newTeacherEmail.trim(), newTeacherName.trim());
       setNewTeacherEmail('');
+      setNewTeacherName('');
       loadAllowedTeachers();
       alert('Đã thêm giáo viên thành công!');
     } catch (error: any) {
@@ -1795,20 +1803,27 @@ export default function Admin() {
               </h2>
             </div>
             
-            <div className="flex gap-4 mb-8">
+            <div className="flex flex-col sm:flex-row gap-4 mb-8">
+              <input
+                type="text"
+                value={newTeacherName}
+                onChange={(e) => setNewTeacherName(e.target.value)}
+                placeholder="Nhập họ tên giáo viên..."
+                className="flex-1 px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none"
+              />
               <input
                 type="email"
                 value={newTeacherEmail}
                 onChange={(e) => setNewTeacherEmail(e.target.value)}
-                placeholder="Nhập email giáo viên cần thêm..."
+                placeholder="Nhập email giáo viên..."
                 className="flex-1 px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none"
               />
               <button
                 onClick={handleAddTeacher}
-                className="px-6 py-2 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-xl shadow-sm transition-colors flex items-center gap-2"
+                className="px-6 py-2 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-xl shadow-sm transition-colors flex items-center justify-center gap-2"
               >
                 <Plus size={20} />
-                Thêm giáo viên
+                Thêm
               </button>
             </div>
 
@@ -1816,23 +1831,29 @@ export default function Admin() {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-gray-50 border-b border-gray-200">
+                    <th className="p-4 font-semibold text-gray-600">Họ và Tên</th>
                     <th className="p-4 font-semibold text-gray-600">Email</th>
+                    <th className="p-4 font-semibold text-gray-600">Ngày thêm</th>
                     <th className="p-4 font-semibold text-gray-600 w-24">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody>
                   {isLoadingTeachers ? (
                     <tr>
-                      <td colSpan={2} className="p-8 text-center text-gray-500">Đang tải danh sách...</td>
+                      <td colSpan={4} className="p-8 text-center text-gray-500">Đang tải danh sách...</td>
                     </tr>
                   ) : allowedTeachers.length === 0 ? (
                     <tr>
-                      <td colSpan={2} className="p-8 text-center text-gray-500">Chưa có giáo viên nào được thêm.</td>
+                      <td colSpan={4} className="p-8 text-center text-gray-500">Chưa có giáo viên nào được thêm.</td>
                     </tr>
                   ) : (
                     allowedTeachers.map(teacher => (
                       <tr key={teacher.id} className="border-b border-gray-100 hover:bg-gray-50 transition-colors">
-                        <td className="p-4 font-medium text-gray-900">{teacher.email}</td>
+                        <td className="p-4 font-medium text-gray-900">{teacher.name || '-'}</td>
+                        <td className="p-4 text-gray-600">{teacher.email}</td>
+                        <td className="p-4 text-gray-500">
+                          {teacher.addedAt ? new Date(teacher.addedAt.seconds * 1000).toLocaleDateString('vi-VN') : '-'}
+                        </td>
                         <td className="p-4">
                           <button 
                             onClick={() => handleRemoveTeacher(teacher.email)}
@@ -1963,6 +1984,14 @@ export default function Admin() {
                   placeholder="https://script.google.com/macros/s/.../exec"
                   className="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none"
                 />
+                <div className="mt-3">
+                  <button
+                    onClick={() => setShowGasGuide(true)}
+                    className="text-sm font-medium text-amber-600 hover:text-amber-700 underline"
+                  >
+                    Xem hướng dẫn tạo liên kết Google Drive
+                  </button>
+                </div>
               </div>
             </div>
             <div className="p-6 border-t border-gray-100 bg-gray-50 flex justify-end gap-3">
@@ -2535,6 +2564,8 @@ export default function Admin() {
           </div>
         </div>
       )}
+      
+      {showGasGuide && <GasGuideModal onClose={() => setShowGasGuide(false)} />}
     </div>
   );
 }

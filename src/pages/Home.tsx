@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { BellRing, GraduationCap, Users, LogIn, LogOut, BookOpen } from 'lucide-react';
 import { signInWithGoogle, logOut } from '../services/firebase';
 import { useAuth } from '../App';
+import { api } from '../services/api';
 
 export default function Home() {
   const navigate = useNavigate();
@@ -10,25 +11,46 @@ export default function Home() {
   const [isSigningIn, setIsSigningIn] = useState(false);
 
   const handleAdminClick = async () => {
-    if (user) {
-      navigate('/admin');
-      return;
+    let currentUser = user;
+    
+    if (!currentUser) {
+      setIsSigningIn(true);
+      try {
+        currentUser = await signInWithGoogle();
+      } catch (error: any) {
+        console.error("Login Error:", error);
+        alert(`Đăng nhập thất bại: ${error.message || 'Lỗi không xác định'}. Vui lòng thử lại.`);
+        setIsSigningIn(false);
+        return;
+      }
     }
 
-    setIsSigningIn(true);
-    try {
-      const loggedInUser = await signInWithGoogle();
-      if (loggedInUser) {
-        // Wait a bit for onAuthStateChanged to fire and update context
-        setTimeout(() => {
+    if (currentUser) {
+      setIsSigningIn(true);
+      try {
+        const isAdmin = currentUser.email === 'huuchauntt@gmail.com' || currentUser.email === 'nttkiemtra@gmail.com';
+        if (isAdmin) {
           navigate('/admin');
-        }, 500);
+          return;
+        }
+
+        const teachers = await api.getAllowedTeachers();
+        const isTeacher = teachers.some(t => t.email === currentUser?.email);
+        
+        if (isTeacher) {
+          navigate('/admin');
+        } else {
+          alert(`Tài khoản ${currentUser.email} chưa được cấp quyền giáo viên. Vui lòng liên hệ quản trị viên.`);
+          if (!user) {
+            await logOut();
+          }
+        }
+      } catch (error: any) {
+        alert("Lỗi kiểm tra quyền truy cập. Vui lòng thử lại.");
+        console.error(error);
+      } finally {
+        setIsSigningIn(false);
       }
-    } catch (error: any) {
-      console.error("Login Error:", error);
-      alert(`Đăng nhập thất bại: ${error.message || 'Lỗi không xác định'}. Vui lòng thử lại.`);
-    } finally {
-      setIsSigningIn(false);
     }
   };
 
@@ -88,7 +110,7 @@ export default function Home() {
       </div>
       
       <p className="mt-8 text-white/80 text-sm font-medium">
-        Powered by Firebase & Gemini AI
+        Phát triển bởi huuchauntt@gmail.com
       </p>
     </div>
   );
