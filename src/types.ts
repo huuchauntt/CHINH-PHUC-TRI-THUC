@@ -74,5 +74,7 @@ export interface Session {
   paperModeState?: 'waiting_for_phone' | 'question_active' | 'showing_answer';
   isScanning?: boolean;
   masterPhoneId?: string;
+  questionHistory?: Record<number, Record<string, string>>;
+  totalScores?: Record<string, number>;
 }
 

@@ -3,7 +3,11 @@ import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import Webcam from 'react-webcam';
 import jsQR from 'jsqr';
 import { QRCodeSVG } from 'qrcode.react';
-import { ArrowLeft, Camera, CheckCircle2, XCircle, Users, ChevronRight, Save, Smartphone, Monitor } from 'lucide-react';
+import { 
+  ArrowLeft, Camera, CheckCircle2, XCircle, Users, ChevronRight, Save, 
+  Smartphone, Monitor, Trophy, Medal, BarChart2, Play, StopCircle, 
+  QrCode, Check, Award, RefreshCw, Eye
+} from 'lucide-react';
 import { api } from '../services/api';
 import { Session, Quiz, Question, Class } from '../types';
 import { getDirectMediaUrl } from '../lib/utils';
@@ -19,8 +23,9 @@ export default function PaperMode() {
   const [session, setSession] = useState<Session | null>(null);
   const [quiz, setQuiz] = useState<Quiz | null>(null);
   const [currentQuestionIdx, setCurrentQuestionIdx] = useState(0);
-  const [isScanning, setIsScanning] = useState<boolean>(isScannerOnly || true); // Always scan if scanner only
+  const [isScanning, setIsScanning] = useState<boolean>(true);
   const [showConnectPhone, setShowConnectPhone] = useState(false);
+  const [activeTab, setActiveTab] = useState<'leaderboard' | 'summary'>('leaderboard');
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -35,6 +40,7 @@ export default function PaperMode() {
   // Map of studentId -> answer (A, B, C, D)
   const [scannedAnswers, setScannedAnswers] = useState<Record<string, string>>({});
   const [totalScores, setTotalScores] = useState<Record<string, number>>({});
+  const [questionHistory, setQuestionHistory] = useState<Record<number, Record<string, string>>>({});
   const [isSaving, setIsSaving] = useState(false);
 
   // Class management
@@ -49,7 +55,6 @@ export default function PaperMode() {
 
   const [visualFeedback, setVisualFeedback] = useState<{ id: string, name: string, answer: string, timestamp: number } | null>(null);
 
-  // Use refs to access latest state inside requestAnimationFrame callback without stale closures
   const classesRef = useRef(classes);
   const selectedClassIdRef = useRef(selectedClassId);
 
@@ -68,20 +73,22 @@ export default function PaperMode() {
   }, [classes, selectedClassId]);
 
   useEffect(() => {
-    // If we are a scanner and there's no master phone yet, claim it
+    // If scanner phone joins and session exists, claim master phone & auto-activate question mode
     if (isScannerOnly && session && !session.masterPhoneId) {
-      api.updatePaperModeControl(sessionId!, { masterPhoneId: phoneId, paperModeState: 'waiting_for_phone' });
+      api.updatePaperModeControl(sessionId!, { 
+        masterPhoneId: phoneId, 
+        paperModeState: 'question_active' 
+      });
     }
   }, [isScannerOnly, session?.masterPhoneId, sessionId, phoneId]);
 
   const isMasterPhone = isScannerOnly && session?.masterPhoneId === phoneId;
 
   useEffect(() => {
-    // Clear visual feedback after a short time
     if (visualFeedback) {
       const timer = setTimeout(() => {
         setVisualFeedback(null);
-      }, 2000);
+      }, 1500);
       return () => clearTimeout(timer);
     }
   }, [visualFeedback]);
@@ -98,6 +105,8 @@ export default function PaperMode() {
           setSession(s);
           if (s.currentQuestionIdx !== undefined) setCurrentQuestionIdx(s.currentQuestionIdx);
           if (s.scannedAnswers !== undefined) setScannedAnswers(s.scannedAnswers);
+          if (s.totalScores !== undefined) setTotalScores(s.totalScores);
+          if (s.questionHistory !== undefined) setQuestionHistory(s.questionHistory);
         }
       });
     }
@@ -115,6 +124,9 @@ export default function PaperMode() {
         setQuiz(q);
         if (s.currentQuestionIdx !== undefined) setCurrentQuestionIdx(s.currentQuestionIdx);
         if (s.scannedAnswers !== undefined) setScannedAnswers(s.scannedAnswers);
+        if (s.totalScores !== undefined) setTotalScores(s.totalScores);
+        if (s.questionHistory !== undefined) setQuestionHistory(s.questionHistory);
+        
         if (s.classId) {
           setSelectedClassId(s.classId);
           try {
@@ -185,7 +197,6 @@ export default function PaperMode() {
     const canvas = canvasRef.current;
 
     if (video && canvas && video.readyState === video.HAVE_ENOUGH_DATA) {
-      // Scale down for faster scanning
       const maxWidth = 600;
       const scale = Math.min(1, maxWidth / video.videoWidth);
       canvas.width = video.videoWidth * scale;
@@ -207,53 +218,53 @@ export default function PaperMode() {
             studentId = code.data.split(':')[1];
           } else if (code.data.startsWith('S') && !isNaN(Number(code.data.substring(1)))) {
             studentId = code.data.substring(1);
+          } else if (!isNaN(Number(code.data))) {
+            studentId = code.data;
           }
 
           if (studentId) {
-            // Calculate orientation
             const { topLeftCorner, topRightCorner } = code.location;
             const dx = topRightCorner.x - topLeftCorner.x;
-          const dy = topRightCorner.y - topLeftCorner.y;
-          const angle = Math.atan2(dy, dx) * (180 / Math.PI);
-          
-          let answer = '';
-          if (angle >= -45 && angle < 45) answer = 'A';
-          else if (angle >= -135 && angle < -45) answer = 'B';
-          else if (angle >= 45 && angle < 135) answer = 'D';
-          else answer = 'C'; // 135 to 180 or -180 to -135
+            const dy = topRightCorner.y - topLeftCorner.y;
+            const angle = Math.atan2(dy, dx) * (180 / Math.PI);
+            
+            let answer = '';
+            if (angle >= -45 && angle < 45) answer = 'A';
+            else if (angle >= -135 && angle < -45) answer = 'B';
+            else if (angle >= 45 && angle < 135) answer = 'D';
+            else answer = 'C';
 
-          setScannedAnswers(prev => {
-            if (prev[studentId] !== answer) {
-              // Play a tiny beep sound for feedback
-              const audio = new Audio('https://assets.mixkit.co/active_storage/sfx/2019/2019-preview.mp3');
-              audio.volume = 0.2;
-              audio.play().catch(() => {});
-              
-              const newAnswers = { ...prev, [studentId]: answer };
-              if (sessionId) {
-                api.updateSessionPaperModeState(sessionId, currentQuestionIdx, newAnswers).catch(console.error);
-              }
-
-              let studentName = `Học sinh ${studentId}`;
-              if (selectedClassIdRef.current) {
-                const selectedClass = classesRef.current.find(c => c.id === selectedClassIdRef.current);
-                const s = selectedClass?.students.find(s => s.id === studentId);
-                if (s) {
-                   studentName = s.name;
+            setScannedAnswers(prev => {
+              if (prev[studentId] !== answer) {
+                const audio = new Audio('https://assets.mixkit.co/active_storage/sfx/2019/2019-preview.mp3');
+                audio.volume = 0.25;
+                audio.play().catch(() => {});
+                
+                const newAnswers = { ...prev, [studentId]: answer };
+                if (sessionId) {
+                  api.updateSessionPaperModeState(sessionId, currentQuestionIdx, newAnswers).catch(console.error);
                 }
+
+                let studentName = `Học sinh ${studentId}`;
+                if (selectedClassIdRef.current) {
+                  const selectedClass = classesRef.current.find(c => c.id === selectedClassIdRef.current);
+                  const s = selectedClass?.students.find(s => s.id === studentId);
+                  if (s) {
+                    studentName = s.name;
+                  }
+                }
+
+                setVisualFeedback({
+                  id: studentId,
+                  name: studentName,
+                  answer: answer,
+                  timestamp: Date.now()
+                });
+
+                return newAnswers;
               }
-
-              setVisualFeedback({
-                id: studentId,
-                name: studentName,
-                answer: answer,
-                timestamp: Date.now()
-              });
-
-              return newAnswers;
-            }
-            return prev;
-          });
+              return prev;
+            });
           }
         }
       }
@@ -272,63 +283,57 @@ export default function PaperMode() {
   }, [isScanning, processFrame]);
 
   const handleNextQuestion = async () => {
-    // Calculate scores for current question
     if (!quiz || !sessionId) return;
     const currentQ = quiz.questions[currentQuestionIdx];
     
+    // Calculate & accumulate scores for current question
     const newScores = { ...totalScores };
     Object.entries(scannedAnswers).forEach(([studentId, answer]) => {
       if (answer === currentQ.correctAnswer) {
         newScores[studentId] = (newScores[studentId] || 0) + 10;
-      } else if (!newScores[studentId]) {
-        newScores[studentId] = 0; // Initialize if they answered wrong but haven't scored before
+      } else if (newScores[studentId] === undefined) {
+        newScores[studentId] = 0;
       }
     });
     setTotalScores(newScores);
+
+    // Save history
+    const newHistory = { ...questionHistory, [currentQuestionIdx]: scannedAnswers };
+    setQuestionHistory(newHistory);
     
     // Reset for next question
     setScannedAnswers({});
-    // setIsScanning(false); // We want to keep scanning active if they are using the phone
 
     if (currentQuestionIdx < quiz.questions.length - 1) {
       const nextIdx = currentQuestionIdx + 1;
       setCurrentQuestionIdx(nextIdx);
       try {
-        await api.updateSessionPaperModeState(sessionId, nextIdx, {});
-        await api.updatePaperModeControl(sessionId, { paperModeState: 'question_active' });
+        await api.updatePaperModeControl(sessionId, {
+          currentQuestionIdx: nextIdx,
+          scannedAnswers: {},
+          totalScores: newScores,
+          questionHistory: newHistory,
+          paperModeState: 'question_active'
+        });
       } catch (error) {
         console.error("Failed to sync next question state", error);
       }
     } else {
-      finishSession(newScores);
+      finishSession(newScores, newHistory);
     }
   };
 
-  const finishSession = async (finalScores: Record<string, number>) => {
+  const finishSession = async (finalScores: Record<string, number>, finalHistory: Record<number, Record<string, string>>) => {
     if (!sessionId) return;
     setIsSaving(true);
     try {
       const selectedClass = classes.find(c => c.id === selectedClassId);
-      
-      // Map scores to include actual student names if a class is selected
-      const scoresToSave: Record<string, number> = {};
-      const finalScoresWithNames: Record<string, number> = {};
-      
-      Object.entries(finalScores).forEach(([studentId, score]) => {
-        let name = `Học sinh ${studentId}`;
-        if (selectedClass) {
-          const student = selectedClass.students.find(s => s.id === studentId);
-          if (student) name = student.name;
-        }
-        // We pass the mapped name to api.savePaperModeScores by modifying the api or just passing it.
-        // Wait, api.savePaperModeScores currently hardcodes "Học sinh ${studentId}".
-        // Let's update api.ts to accept a map of studentId -> { name, score } instead, or we can just save it here directly.
-        // For now, let's just use the existing api, but we need to update api.ts to accept names.
-      });
-
       await api.savePaperModeScores(sessionId, finalScores, selectedClass);
-      await api.updateSessionStatus(sessionId, 'finished');
-      alert('Đã hoàn thành phiên thi và lưu điểm!');
+      await api.updatePaperModeControl(sessionId, {
+        status: 'finished',
+        totalScores: finalScores,
+        questionHistory: finalHistory
+      });
       setIsSaving(false);
     } catch (error: any) {
       alert(error.message);
@@ -342,358 +347,649 @@ export default function PaperMode() {
     }
   }, [session?.status]);
 
-  if (!session || !quiz) return <div className="min-h-screen flex items-center justify-center">Đang tải...</div>;
+  if (!session || !quiz) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center bg-gray-50 text-gray-600 gap-3">
+        <RefreshCw size={32} className="animate-spin text-amber-500" />
+        <p className="font-semibold text-lg">Đang tải dữ liệu phiên thi...</p>
+      </div>
+    );
+  }
 
   const currentQ = quiz.questions[currentQuestionIdx];
+  const selectedClass = classes.find(c => c.id === selectedClassId);
+  const totalStudents = selectedClass?.students.length || 60;
+  const scannedCount = Object.keys(scannedAnswers).length;
 
+  // Answer stats for current question
+  const answerCounts = { A: 0, B: 0, C: 0, D: 0 };
+  Object.values(scannedAnswers).forEach(ans => {
+    if (ans in answerCounts) {
+      answerCounts[ans as keyof typeof answerCounts]++;
+    }
+  });
+
+  // Calculate final ranking list when session finished
+  const currentStudentsList = selectedClass?.students || Array.from({ length: 60 }, (_, i) => ({ id: String(i + 1), name: `Học sinh ${i + 1}` }));
+  
+  const leaderboard = currentStudentsList.map(st => {
+    const score = totalScores[st.id] || 0;
+    // Count how many correct answers
+    let correctCount = 0;
+    Object.entries(questionHistory).forEach(([qIdx, ansMap]) => {
+      const q = quiz.questions[Number(qIdx)];
+      if (q && ansMap[st.id] === q.correctAnswer) {
+        correctCount++;
+      }
+    });
+    return {
+      ...st,
+      score,
+      correctCount
+    };
+  }).sort((a, b) => b.score - a.score || b.correctCount - a.correctCount || Number(a.id) - Number(b.id));
+
+  // =========================================
+  // RENDER PHONE SCANNER VIEW (isScannerOnly)
+  // =========================================
+  if (isScannerOnly) {
+    return (
+      <div className="min-h-screen bg-slate-900 text-white flex flex-col justify-between select-none">
+        {/* Top Header */}
+        <header className="bg-slate-800/90 px-4 py-2.5 border-b border-slate-700 flex justify-between items-center sticky top-0 z-20 backdrop-blur-md">
+          <div className="flex items-center gap-2 overflow-hidden">
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
+            <div className="truncate">
+              <h1 className="font-bold text-sm text-slate-100 truncate">{quiz.title}</h1>
+              <p className="text-xs text-slate-400">
+                {session.status === 'finished' ? 'Đã hoàn thành' : `Câu ${currentQuestionIdx + 1}/${quiz.questions.length}`}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-xs font-bold px-2.5 py-1 rounded-full flex items-center gap-1">
+              <Users size={12} />
+              {scannedCount}/{totalStudents}
+            </span>
+          </div>
+        </header>
+
+        {session.status === 'finished' ? (
+          <div className="flex-1 p-4 flex flex-col items-center justify-center text-center">
+            <Trophy size={64} className="text-amber-400 mb-3 animate-bounce" />
+            <h2 className="text-2xl font-bold mb-2">Đã hoàn thành!</h2>
+            <p className="text-sm text-slate-300 mb-6">Tất cả điểm số đã được lưu lên máy tính.</p>
+            <div className="w-full max-w-xs bg-slate-800 p-4 rounded-2xl border border-slate-700 text-left space-y-2 text-xs">
+              <div className="font-bold text-slate-200 text-sm mb-2 border-b border-slate-700 pb-1">Top 3 xuất sắc nhất:</div>
+              {leaderboard.slice(0, 3).map((st, idx) => (
+                <div key={st.id} className="flex justify-between items-center text-slate-300 font-medium">
+                  <span className="truncate">{idx === 0 ? '🥇' : idx === 1 ? '🥈' : '🥉'} #{st.id} {st.name}</span>
+                  <span className="font-bold text-amber-400">{st.score} điểm</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <main className="flex-1 p-3 flex flex-col gap-3 overflow-y-auto max-w-lg mx-auto w-full">
+            {/* Camera Frame */}
+            <div className="bg-black rounded-2xl overflow-hidden relative aspect-[4/3] max-h-52 w-full border border-slate-700 shadow-lg shrink-0">
+              {isScanning ? (
+                <>
+                  {/* @ts-ignore */}
+                  <Webcam
+                    ref={webcamRef}
+                    audio={false}
+                    videoConstraints={{ facingMode: "environment" }}
+                    className="w-full h-full object-cover"
+                  />
+                  <canvas ref={canvasRef} className="hidden" />
+                  <div className={`absolute inset-0 border-2 m-3 rounded-xl pointer-events-none transition-colors duration-200 ${visualFeedback ? 'border-emerald-400 bg-emerald-500/10' : 'border-amber-400/50'}`}></div>
+                  
+                  {/* Quick Scanned Visual Popup Toast */}
+                  {visualFeedback && (
+                    <div className="absolute inset-x-3 bottom-3 bg-slate-900/90 text-emerald-300 border border-emerald-500/50 px-3 py-2 rounded-xl backdrop-blur-md flex items-center justify-between text-xs font-bold animate-in fade-in slide-in-from-bottom-2 duration-150">
+                      <span className="truncate">✓ #{visualFeedback.id} - {visualFeedback.name}</span>
+                      <span className="bg-emerald-500 text-white px-2 py-0.5 rounded-lg text-xs font-black">
+                        Đáp án {visualFeedback.answer}
+                      </span>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="absolute inset-0 flex flex-col items-center justify-center text-slate-500 gap-2">
+                  <Camera size={36} className="opacity-40" />
+                  <p className="text-xs">Camera đang tạm dừng</p>
+                </div>
+              )}
+
+              <button
+                onClick={() => setIsScanning(!isScanning)}
+                className="absolute top-2 right-2 bg-slate-900/80 text-xs text-slate-200 px-2.5 py-1 rounded-full border border-slate-700 backdrop-blur-sm"
+              >
+                {isScanning ? 'Tắt camera' : 'Mở camera'}
+              </button>
+            </div>
+
+            {/* Answer Stats Overview on Phone (if showing answer) */}
+            {session.paperModeState === 'showing_answer' && (
+              <div className="bg-slate-800 p-3 rounded-2xl border border-slate-700 text-xs space-y-2">
+                <div className="flex justify-between items-center font-bold text-slate-200">
+                  <span>Thống kê đáp án câu {currentQuestionIdx + 1}:</span>
+                  <span className="text-emerald-400 font-extrabold">Đúng: {currentQ.correctAnswer}</span>
+                </div>
+                <div className="grid grid-cols-4 gap-2 text-center">
+                  {(['A', 'B', 'C', 'D'] as const).map(opt => {
+                    const count = answerCounts[opt];
+                    const isCorrect = currentQ.correctAnswer === opt;
+                    return (
+                      <div key={opt} className={`p-2 rounded-xl border ${isCorrect ? 'bg-emerald-950/80 border-emerald-500 text-emerald-300 font-bold' : 'bg-slate-900 border-slate-700 text-slate-400'}`}>
+                        <div className="text-[10px] uppercase font-bold">{opt}</div>
+                        <div className="text-base font-black">{count}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Compact Student Badges Matrix (Fits on 1 mobile screen without scrolling!) */}
+            <div className="bg-slate-800/80 p-3 rounded-2xl border border-slate-700/80 flex-1 flex flex-col min-h-0">
+              <div className="flex justify-between items-center text-xs text-slate-300 font-semibold mb-2">
+                <span>Trạng thái đã quét học sinh:</span>
+                <span className="text-slate-400 text-[10px]">{selectedClass?.name || 'Tất cả học sinh'}</span>
+              </div>
+
+              <div className="grid grid-cols-6 sm:grid-cols-8 gap-1.5 overflow-y-auto max-h-52 pr-1 content-start">
+                {currentStudentsList.map(student => {
+                  const answer = scannedAnswers[student.id];
+                  return (
+                    <div
+                      key={student.id}
+                      title={`${student.id}. ${student.name}`}
+                      className={`flex flex-col items-center justify-center p-1 rounded-xl text-center transition-all border ${
+                        answer 
+                          ? 'bg-emerald-600 border-emerald-400 text-white shadow-md font-bold scale-105' 
+                          : 'bg-slate-900/90 border-slate-700/70 text-slate-400 font-medium'
+                      }`}
+                    >
+                      <span className="text-[11px] leading-tight font-extrabold">{student.id}</span>
+                      {answer ? (
+                        <span className="text-[10px] bg-white text-emerald-700 font-black px-1 rounded mt-0.5 leading-none">
+                          {answer}
+                        </span>
+                      ) : (
+                        <span className="text-[9px] text-slate-500 mt-0.5 leading-none">...</span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </main>
+        )}
+
+        {/* Sticky Mobile Control Footer */}
+        {isMasterPhone && session.status !== 'finished' && (
+          <footer className="p-3 bg-slate-800/95 border-t border-slate-700 sticky bottom-0 z-20 backdrop-blur-md">
+            {session.paperModeState === 'waiting_for_phone' ? (
+              <button
+                onClick={() => api.updatePaperModeControl(sessionId!, { paperModeState: 'question_active' })}
+                className="w-full py-3.5 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-xl font-black text-sm flex items-center justify-center gap-2 shadow-lg active:scale-95 transition-transform"
+              >
+                <Play size={18} fill="currentColor" /> Bắt đầu nhận đáp án
+              </button>
+            ) : session.paperModeState === 'question_active' ? (
+              <button
+                onClick={() => api.updatePaperModeControl(sessionId!, { paperModeState: 'showing_answer' })}
+                className="w-full py-3.5 bg-purple-600 hover:bg-purple-700 text-white rounded-xl font-black text-sm flex items-center justify-center gap-2 shadow-lg active:scale-95 transition-transform"
+              >
+                <StopCircle size={18} /> Kết thúc câu & Hiện đáp án
+              </button>
+            ) : (
+              <button
+                onClick={handleNextQuestion}
+                disabled={isSaving}
+                className="w-full py-3.5 bg-emerald-500 hover:bg-emerald-600 text-slate-950 rounded-xl font-black text-sm flex items-center justify-center gap-2 shadow-lg active:scale-95 transition-transform disabled:opacity-50"
+              >
+                {currentQuestionIdx < quiz.questions.length - 1 ? (
+                  <>Chuyển câu tiếp theo <ChevronRight size={18} /></>
+                ) : (
+                  <>{isSaving ? 'Đang lưu...' : 'Kết thúc & Lưu phiên thi'} <Save size={18} /></>
+                )}
+              </button>
+            )}
+          </footer>
+        )}
+      </div>
+    );
+  }
+
+  // =========================================
+  // RENDER DESKTOP DISPLAY VIEW (!isScannerOnly)
+  // =========================================
   return (
-    <div className="min-h-screen bg-gray-50 flex flex-col">
-      <header className="bg-white px-4 py-3 shadow-sm flex justify-between items-center sticky top-0 z-10">
+    <div className="min-h-screen bg-gray-50 flex flex-col font-sans select-none">
+      {/* Top Desktop Navigation Header */}
+      <header className="bg-white px-6 py-3 shadow-sm border-b border-gray-200 flex justify-between items-center sticky top-0 z-20">
         <div className="flex items-center gap-4">
-          <button onClick={() => navigate(user ? '/admin' : '/')} className="p-2 hover:bg-gray-100 rounded-full">
-            <ArrowLeft size={24} />
+          <button 
+            onClick={() => navigate(user ? '/admin' : '/')} 
+            className="p-2 hover:bg-gray-100 rounded-full text-gray-600 transition-colors"
+            title="Quay lại"
+          >
+            <ArrowLeft size={22} />
           </button>
           <div>
             <h1 className="text-xl font-bold text-gray-900 flex items-center gap-2">
               Paper Mode: {quiz.title}
-              {isScannerOnly && (
-                <span className="text-xs bg-amber-100 text-amber-800 px-2.5 py-0.5 rounded-full font-medium">
-                  Máy quét
+              {session.masterPhoneId ? (
+                <span className="text-xs bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full font-bold flex items-center gap-1 border border-emerald-200">
+                  <Smartphone size={12} /> Điện thoại đã kết nối
+                </span>
+              ) : (
+                <span className="text-xs bg-amber-100 text-amber-800 px-2.5 py-0.5 rounded-full font-bold flex items-center gap-1 border border-amber-200">
+                  <QrCode size={12} /> Quét mã QR điện thoại
                 </span>
               )}
             </h1>
-            <p className="text-sm text-gray-500">
+            <p className="text-xs text-gray-500">
               {session.status === 'finished' ? 'Đã kết thúc' : `Câu ${currentQuestionIdx + 1} / ${quiz.questions.length}`}
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-2 bg-amber-100 px-3 py-1.5 rounded-full text-amber-800 font-medium">
-            <Users size={18} />
-            {Object.keys(scannedAnswers).length} đã quét
+
+        {/* Right Header Status Actions */}
+        <div className="flex items-center gap-3">
+          <button
+            onClick={() => setShowConnectPhone(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors"
+          >
+            <QrCode size={16} /> Mã QR điện thoại
+          </button>
+
+          <div className="flex items-center gap-2 bg-amber-50 border border-amber-200 px-3.5 py-1.5 rounded-full text-amber-900 font-bold text-sm">
+            <Users size={18} className="text-amber-600" />
+            Đã quét: {scannedCount} / {totalStudents}
           </div>
+
           {session.status === 'finished' ? (
             <button 
               onClick={() => navigate('/admin', { state: { tab: 'sessions', sessionId: session.id } })}
-              className="flex items-center gap-2 px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-xl font-bold transition-colors"
+              className="flex items-center gap-2 px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-sm transition-colors shadow-sm"
             >
-              Xem kết quả
+              Xem chi tiết trong Quản trị
             </button>
           ) : (
-            !isScannerOnly && (
+            <div className="flex items-center gap-2">
+              {session.paperModeState === 'question_active' && (
+                <button
+                  onClick={() => api.updatePaperModeControl(sessionId!, { paperModeState: 'showing_answer' })}
+                  className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl font-bold text-sm transition-colors shadow-sm flex items-center gap-1.5"
+                >
+                  <StopCircle size={18} /> Hiện đáp án
+                </button>
+              )}
+              
               <button 
                 onClick={handleNextQuestion}
                 disabled={isSaving}
-                className="flex items-center gap-2 px-4 py-2 bg-gray-900 hover:bg-gray-800 text-white rounded-xl font-bold transition-colors disabled:opacity-50"
+                className="flex items-center gap-2 px-5 py-2 bg-gray-900 hover:bg-gray-800 text-white rounded-xl font-bold text-sm transition-colors shadow-sm disabled:opacity-50"
               >
                 {currentQuestionIdx < quiz.questions.length - 1 ? (
-                  <>Câu tiếp theo <ChevronRight size={20} /></>
+                  <>Câu kế tiếp <ChevronRight size={18} /></>
                 ) : (
-                  <>{isSaving ? 'Đang lưu...' : 'Kết thúc & Lưu'} <Save size={20} /></>
+                  <>{isSaving ? 'Đang lưu...' : 'Kết thúc & Lưu điểm'} <Save size={18} /></>
                 )}
               </button>
-            )
+            </div>
           )}
         </div>
       </header>
 
-      <main className="flex-1 flex flex-col lg:flex-row p-4 gap-4 max-w-7xl mx-auto w-full h-[calc(100vh-4rem)]">
+      {/* Main Display Container - Optimized to fit desktop screen without scrollbars */}
+      <main className="flex-1 p-4 lg:p-6 max-w-7xl mx-auto w-full flex flex-col justify-between h-[calc(100vh-4.25rem)] overflow-hidden">
         {session.status === 'finished' ? (
-          <div className="flex-1 bg-white rounded-2xl shadow-sm border border-gray-200 p-8 flex flex-col items-center justify-center text-center">
-            <div className="w-24 h-24 bg-green-100 text-green-600 rounded-full flex items-center justify-center mb-6">
-              <CheckCircle2 size={48} />
+          /* Finished Leaderboard & Stats Summary View */
+          <div className="flex-1 bg-white rounded-3xl shadow-md border border-gray-200 p-6 flex flex-col overflow-y-auto">
+            <div className="flex flex-col md:flex-row justify-between items-center pb-6 border-b border-gray-100 gap-4">
+              <div className="flex items-center gap-4">
+                <div className="w-16 h-16 bg-amber-100 text-amber-600 rounded-2xl flex items-center justify-center shadow-inner">
+                  <Trophy size={36} />
+                </div>
+                <div>
+                  <h2 className="text-2xl font-extrabold text-gray-900">Kết quả tổng kết phiên thi Paper Mode</h2>
+                  <p className="text-sm text-gray-500">Bài thi: {quiz.title} • Lớp: {selectedClass?.name || 'Mặc định'}</p>
+                </div>
+              </div>
+
+              {/* Navigation Tabs */}
+              <div className="flex bg-gray-100 p-1 rounded-2xl border border-gray-200">
+                <button
+                  onClick={() => setActiveTab('leaderboard')}
+                  className={`px-5 py-2 rounded-xl text-sm font-bold transition-all flex items-center gap-2 ${
+                    activeTab === 'leaderboard' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-900'
+                  }`}
+                >
+                  <Trophy size={16} className="text-amber-500" /> Bảng xếp hạng
+                </button>
+                <button
+                  onClick={() => setActiveTab('summary')}
+                  className={`px-5 py-2 rounded-xl text-sm font-bold transition-all flex items-center gap-2 ${
+                    activeTab === 'summary' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-900'
+                  }`}
+                >
+                  <BarChart2 size={16} className="text-indigo-500" /> Thống kê từng câu
+                </button>
+              </div>
             </div>
-            <h2 className="text-3xl font-bold text-gray-900 mb-4">Phiên thi đã kết thúc!</h2>
-            <p className="text-gray-600 mb-8 max-w-md">
-              Tất cả điểm số đã được lưu thành công. Bạn có thể xem bảng xếp hạng và chi tiết điểm số của học sinh trong phần quản trị.
-            </p>
-            <button 
-              onClick={() => navigate('/admin', { state: { tab: 'sessions', sessionId: session.id } })}
-              className="px-8 py-3 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-bold transition-colors text-lg shadow-md"
-            >
-              Xem bảng xếp hạng
-            </button>
+
+            {/* TAB 1: RANKED LEADERBOARD */}
+            {activeTab === 'leaderboard' && (
+              <div className="flex-1 overflow-y-auto mt-6 pr-2 space-y-3">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+                  {/* Top 3 Podium Highlights */}
+                  {leaderboard.slice(0, 3).map((st, idx) => {
+                    const medals = [
+                      { bg: 'bg-amber-50 border-amber-300 text-amber-900', badge: '🥇 HẠNG 1', trophy: 'text-amber-500' },
+                      { bg: 'bg-slate-50 border-slate-300 text-slate-900', badge: '🥈 HẠNG 2', trophy: 'text-slate-400' },
+                      { bg: 'bg-orange-50 border-orange-300 text-orange-900', badge: '🥉 HẠNG 3', trophy: 'text-orange-600' },
+                    ];
+                    const style = medals[idx];
+                    return (
+                      <div key={st.id} className={`p-5 rounded-2xl border-2 ${style.bg} flex flex-col items-center text-center shadow-sm relative overflow-hidden`}>
+                        <span className="text-xs font-black px-3 py-1 bg-white rounded-full border shadow-xs mb-2">{style.badge}</span>
+                        <h3 className="text-xl font-black mb-1">#{st.id} {st.name}</h3>
+                        <div className="text-2xl font-black text-amber-600 mb-1">{st.score} điểm</div>
+                        <p className="text-xs opacity-75">Đúng {st.correctCount} / {quiz.questions.length} câu</p>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Complete Leaderboard Table */}
+                <div className="border border-gray-200 rounded-2xl overflow-hidden shadow-xs">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-gray-50 border-b border-gray-200 text-xs font-bold text-gray-500 uppercase">
+                        <th className="p-3.5">Thứ hạng</th>
+                        <th className="p-3.5">Số TT</th>
+                        <th className="p-3.5">Họ và Tên học sinh</th>
+                        <th className="p-3.5 text-center">Số câu đúng</th>
+                        <th className="p-3.5 text-right">Tổng điểm</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100 text-sm font-medium text-gray-800">
+                      {leaderboard.map((st, idx) => (
+                        <tr key={st.id} className="hover:bg-amber-50/50 transition-colors">
+                          <td className="p-3.5 font-black text-gray-600">#{idx + 1}</td>
+                          <td className="p-3.5 font-bold text-gray-500">#{st.id}</td>
+                          <td className="p-3.5 font-bold text-gray-900">{st.name}</td>
+                          <td className="p-3.5 text-center">
+                            <span className="bg-emerald-100 text-emerald-800 px-2.5 py-1 rounded-full text-xs font-extrabold">
+                              {st.correctCount}/{quiz.questions.length}
+                            </span>
+                          </td>
+                          <td className="p-3.5 text-right font-black text-amber-600 text-base">{st.score} đ</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 2: DETAILED QUESTION BREAKDOWN */}
+            {activeTab === 'summary' && (
+              <div className="flex-1 overflow-y-auto mt-6 pr-2 space-y-4">
+                {quiz.questions.map((q, idx) => {
+                  const qAns = questionHistory[idx] || {};
+                  const counts = { A: 0, B: 0, C: 0, D: 0 };
+                  let correctCount = 0;
+                  Object.values(qAns).forEach(ans => {
+                    if (ans in counts) counts[ans as keyof typeof counts]++;
+                    if (ans === q.correctAnswer) correctCount++;
+                  });
+                  const totalAns = Object.keys(qAns).length;
+                  const correctPct = totalAns > 0 ? Math.round((correctCount / totalAns) * 100) : 0;
+
+                  return (
+                    <div key={idx} className="p-5 rounded-2xl border border-gray-200 bg-white shadow-xs space-y-3">
+                      <div className="flex justify-between items-start gap-4">
+                        <div>
+                          <span className="text-xs font-bold text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-lg">Câu {idx + 1}</span>
+                          <h4 className="text-base font-bold text-gray-900 mt-1">{q.question}</h4>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <span className="text-sm font-extrabold text-emerald-600 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full">
+                            Đúng: {q.correctAnswer} ({correctPct}%)
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
+                        {(['A', 'B', 'C', 'D'] as const).map(opt => {
+                          const isCorrect = q.correctAnswer === opt;
+                          const count = counts[opt];
+                          const pct = totalAns > 0 ? Math.round((count / totalAns) * 100) : 0;
+                          return (
+                            <div key={opt} className={`p-3 rounded-xl border text-xs ${isCorrect ? 'bg-emerald-50 border-emerald-400 text-emerald-900 font-bold' : 'bg-gray-50 border-gray-200 text-gray-700'}`}>
+                              <div className="flex justify-between font-extrabold mb-1">
+                                <span>Lựa chọn {opt}:</span>
+                                <span>{count} hs ({pct}%)</span>
+                              </div>
+                              <div className="w-full bg-gray-200 rounded-full h-1.5 overflow-hidden">
+                                <div className={`h-full ${isCorrect ? 'bg-emerald-500' : 'bg-gray-400'}`} style={{ width: `${pct}%` }}></div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         ) : (
-          <>
-            {/* Left: Question Display (Hidden in scanner-only mode) */}
-            {!isScannerOnly && (
-              <div className="flex-1 bg-white rounded-2xl shadow-sm border border-gray-200 p-8 flex flex-col overflow-y-auto">
-                {!session.masterPhoneId ? (
-                  <div className="flex-1 flex flex-col items-center justify-center text-center">
-                    <h2 className="text-3xl font-bold mb-4">Kết nối điện thoại của bạn</h2>
-                    <p className="text-gray-600 mb-8 max-w-md">Sử dụng điện thoại quét mã QR bên dưới để làm máy quét thẻ và điều khiển phiên thi.</p>
-                    <QRCodeSVG value={`${window.location.origin}${window.location.pathname}?scanner=true`} size={250} level="M" />
-                  </div>
-                ) : session.paperModeState === 'waiting_for_phone' ? (
-                  <div className="flex-1 flex flex-col items-center justify-center">
-                    <Smartphone size={64} className="text-indigo-400 mb-4 animate-bounce" />
-                    <h2 className="text-2xl font-bold text-gray-500 animate-pulse">Chờ điều khiển từ điện thoại...</h2>
-                  </div>
+          /* Live Question Screen (Fits cleanly without overflow) */
+          <div className="flex-1 bg-white rounded-3xl shadow-md border border-gray-200 p-6 lg:p-8 flex flex-col justify-between overflow-hidden">
+            {/* Question Heading */}
+            <div className="shrink-0 mb-4">
+              <div className="flex justify-between items-center mb-2">
+                <span className="text-xs font-black tracking-wider uppercase text-indigo-600 bg-indigo-50 px-3 py-1 rounded-full border border-indigo-100">
+                  Câu hỏi {currentQuestionIdx + 1} / {quiz.questions.length}
+                </span>
+
+                {session.paperModeState === 'showing_answer' ? (
+                  <span className="text-xs font-bold text-purple-700 bg-purple-50 border border-purple-200 px-3 py-1 rounded-full animate-pulse">
+                    ✓ Đã chốt đáp án & hiển thị kết quả
+                  </span>
                 ) : (
-                  <>
-                    <h2 className="text-3xl font-bold text-gray-900 mb-6 leading-tight">
-                      {currentQ.question}
-                    </h2>
-                    
-                    {currentQ.imageUrl && (
-                      <div className="w-full rounded-xl overflow-hidden mb-6 flex-1 min-h-[200px] flex justify-center items-center">
-                        <img src={getDirectMediaUrl(currentQ.imageUrl, 'image')} alt="Question media" className="max-w-full max-h-[40vh] object-contain rounded-lg shadow-sm" referrerPolicy="no-referrer" />
-                      </div>
-                    )}
+                  <span className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full flex items-center gap-1">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span>
+                    Đang quét nhận đáp án...
+                  </span>
+                )}
+              </div>
 
-                    {currentQ.audioUrl && (
-                      <div className="w-full bg-white p-4 rounded-xl shadow-sm border border-gray-200 mb-6">
-                        <audio controls className="w-full h-12">
-                          <source src={getDirectMediaUrl(currentQ.audioUrl, 'audio')} />
-                        </audio>
-                      </div>
-                    )}
-                    
-                    {currentQ.videoUrl && (
-                      <div className="w-full rounded-xl overflow-hidden shadow-sm border border-gray-200 mb-6 flex justify-center bg-black flex-1 min-h-[200px]">
-                        <video controls className="w-full max-h-[40vh] object-contain">
-                          <source src={getDirectMediaUrl(currentQ.videoUrl, 'video')} />
-                        </video>
-                      </div>
-                    )}
+              <h2 className="text-2xl lg:text-3xl font-extrabold text-gray-900 leading-snug line-clamp-3">
+                {currentQ.question}
+              </h2>
+            </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-auto shrink-0">
-                      {(!currentQ.type || currentQ.type === 'multiple_choice') && (['A', 'B', 'C', 'D'] as const).map((opt) => {
-                        const isCorrect = currentQ.correctAnswer === opt;
-                        const showHighlight = session.paperModeState === 'showing_answer' && isCorrect;
-                        
-                        return (
-                          <div key={opt} className={`p-5 rounded-2xl border-2 text-xl font-semibold flex items-center shadow-sm transition-colors ${showHighlight ? 'border-green-500 bg-green-50' : 'border-gray-200 bg-gray-50'}`}>
-                            <span className={`w-12 h-12 rounded-full border-2 flex items-center justify-center mr-4 text-2xl shrink-0 shadow-sm ${showHighlight ? 'bg-green-500 border-green-600 text-white' : 'bg-white border-gray-300 text-gray-700'}`}>
-                              {opt}
-                            </span>
-                            <span className={`break-words line-clamp-3 ${showHighlight ? 'text-green-900' : 'text-gray-800'}`}>{String(currentQ[`option${opt}` as keyof Question] || '')}</span>
-                          </div>
-                        );
-                      })}
-                      {currentQ.type === 'true_false' && (['A', 'B'] as const).map((opt) => {
-                        const isCorrect = currentQ.correctAnswer === opt;
-                        const showHighlight = session.paperModeState === 'showing_answer' && isCorrect;
-                        
-                        return (
-                          <div key={opt} className={`p-5 rounded-2xl border-2 text-xl font-semibold flex items-center shadow-sm transition-colors ${showHighlight ? 'border-green-500 bg-green-50' : 'border-gray-200 bg-gray-50'}`}>
-                            <span className={`w-12 h-12 rounded-full border-2 flex items-center justify-center mr-4 text-2xl shrink-0 shadow-sm ${showHighlight ? 'bg-green-500 border-green-600 text-white' : 'bg-white border-gray-300 text-gray-700'}`}>
-                              {opt}
-                            </span>
-                            <span className={`break-words line-clamp-3 ${showHighlight ? 'text-green-900' : 'text-gray-800'}`}>{opt === 'A' ? 'Đúng' : 'Sai'}</span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                    
-                    {(currentQ.type === 'short_answer' || currentQ.type === 'fill_blank' || currentQ.type === 'matching') && (
-                      <div className="mt-auto p-4 bg-red-50 border border-red-200 rounded-xl text-red-700">
-                        <p className="font-bold">Lưu ý:</p>
-                        <p>Dạng câu hỏi này ({currentQ.type === 'short_answer' ? 'Trả lời ngắn' : currentQ.type === 'fill_blank' ? 'Điền khuyết' : 'Ghép nối'}) không được hỗ trợ trong chế độ quét thẻ giấy. Vui lòng bỏ qua câu này.</p>
-                      </div>
-                    )}
-                  </>
+            {/* Media Area (If any) - Constrained height */}
+            {(currentQ.imageUrl || currentQ.audioUrl || currentQ.videoUrl) && (
+              <div className="flex-1 min-h-0 flex items-center justify-center py-2 max-h-[30vh] my-auto">
+                {currentQ.imageUrl && (
+                  <img 
+                    src={getDirectMediaUrl(currentQ.imageUrl, 'image')} 
+                    alt="Question visual" 
+                    className="max-h-full max-w-full object-contain rounded-2xl shadow-sm border border-gray-100" 
+                    referrerPolicy="no-referrer" 
+                  />
+                )}
+                {currentQ.audioUrl && (
+                  <audio controls className="w-full max-w-md">
+                    <source src={getDirectMediaUrl(currentQ.audioUrl, 'audio')} />
+                  </audio>
+                )}
+                {currentQ.videoUrl && (
+                  <video controls className="max-h-full max-w-full object-contain rounded-2xl shadow-sm">
+                    <source src={getDirectMediaUrl(currentQ.videoUrl, 'video')} />
+                  </video>
                 )}
               </div>
             )}
 
-            {/* Right: Scanner & Status */}
-            <div className={`w-full ${isScannerOnly ? 'max-w-3xl mx-auto' : 'lg:w-[300px] xl:w-[400px] hidden lg:flex'} flex-col gap-4 shrink-0`}>
-              {isScannerOnly && (
-                <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden flex flex-col">
-                  <div className="p-4 border-b border-gray-100 flex justify-between items-center bg-gray-50">
-                    <h3 className="font-bold text-gray-900 flex items-center gap-2">
-                      <Camera size={20} className="text-amber-500" />
-                      Máy quét
-                    </h3>
-                    <div className="flex items-center gap-3">
-                      <div className="bg-gray-100 px-3 py-1 rounded-full text-sm font-bold text-gray-700">
-                        Đã quét: <span className="text-amber-600">{Object.keys(scannedAnswers).length}</span>/{classes.find(c => c.id === selectedClassId)?.students.length || 60}
+            {/* Answer Options Grid (2x2) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 lg:gap-4 mt-auto shrink-0 pt-2">
+              {(!currentQ.type || currentQ.type === 'multiple_choice') && (['A', 'B', 'C', 'D'] as const).map((opt) => {
+                const isCorrect = currentQ.correctAnswer === opt;
+                const showHighlight = session.paperModeState === 'showing_answer' && isCorrect;
+                const optText = String(currentQ[`option${opt}` as keyof Question] || '');
+                const count = answerCounts[opt];
+                const pct = scannedCount > 0 ? Math.round((count / scannedCount) * 100) : 0;
+
+                return (
+                  <div 
+                    key={opt} 
+                    className={`p-4 lg:p-5 rounded-2xl border-2 transition-all flex flex-col justify-between shadow-xs ${
+                      showHighlight 
+                        ? 'border-emerald-500 bg-emerald-50/90 ring-4 ring-emerald-200' 
+                        : session.paperModeState === 'showing_answer' 
+                          ? 'border-gray-200 bg-gray-50 opacity-70' 
+                          : 'border-gray-200 bg-white hover:border-gray-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-3">
+                        <span className={`w-10 h-10 lg:w-11 lg:h-11 rounded-xl font-black text-xl flex items-center justify-center shrink-0 border ${
+                          showHighlight ? 'bg-emerald-600 border-emerald-700 text-white shadow-sm' : 'bg-gray-100 border-gray-300 text-gray-800'
+                        }`}>
+                          {opt}
+                        </span>
+                        <span className={`text-base lg:text-lg font-bold line-clamp-2 ${showHighlight ? 'text-emerald-950' : 'text-gray-900'}`}>
+                          {optText}
+                        </span>
                       </div>
-                      <button
-                        onClick={() => setIsScanning(!isScanning)}
-                        className={`px-4 py-1.5 rounded-lg text-sm font-bold transition-colors ${
-                          isScanning ? 'bg-red-100 text-red-700 hover:bg-red-200' : 'bg-amber-500 text-white hover:bg-amber-600'
-                        }`}
-                      >
-                        {isScanning ? 'Dừng' : 'Quét'}
-                      </button>
+
+                      {showHighlight && (
+                        <span className="text-xs font-black bg-emerald-600 text-white px-3 py-1 rounded-full flex items-center gap-1 shrink-0">
+                          <CheckCircle2 size={14} /> ĐÁP ÁN ĐÚNG
+                        </span>
+                      )}
                     </div>
-                  </div>
-                  <div className="relative aspect-video bg-black">
-                    {isScanning ? (
-                      <>
-                        {/* @ts-ignore */}
-                        <Webcam
-                          ref={webcamRef}
-                          audio={false}
-                          videoConstraints={{ facingMode: "environment" }}
-                          className="w-full h-full object-cover"
-                        />
-                        <canvas ref={canvasRef} className="hidden" />
-                        <div className={`absolute inset-0 border-4 m-4 rounded-xl pointer-events-none transition-colors duration-300 ${visualFeedback ? 'border-green-500' : 'border-amber-500/50'}`}></div>
-                        
-                        {/* Visual Feedback Overlay */}
-                        {visualFeedback && (
-                          <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10 bg-green-500/10 backdrop-blur-sm animate-in fade-in duration-200">
-                            <div className="bg-white rounded-2xl shadow-2xl p-6 flex flex-col items-center transform animate-in zoom-in-90 duration-200">
-                              <div className="w-16 h-16 bg-green-100 text-green-600 rounded-full flex items-center justify-center mb-3">
-                                <CheckCircle2 size={32} />
-                              </div>
-                              <p className="text-xl font-bold text-gray-900">{visualFeedback.name}</p>
-                              <div className="mt-2 text-xl font-bold text-green-600 flex items-center gap-2">
-                                Đã ghi nhận!
-                              </div>
-                            </div>
-                          </div>
-                        )}
-                      </>
-                    ) : (
-                      <div className="absolute inset-0 flex items-center justify-center text-gray-500 flex-col gap-2">
-                        <Camera size={48} className="opacity-20" />
-                        <p>Camera đang tắt</p>
+
+                    {/* Stats bar when showing answer */}
+                    {session.paperModeState === 'showing_answer' && (
+                      <div className="mt-3 pt-2 border-t border-gray-200/60">
+                        <div className="flex justify-between items-center text-xs font-bold text-gray-600 mb-1">
+                          <span>{count} học sinh chọn</span>
+                          <span>{pct}%</span>
+                        </div>
+                        <div className="w-full bg-gray-200 rounded-full h-2 overflow-hidden">
+                          <div 
+                            className={`h-full ${isCorrect ? 'bg-emerald-500' : 'bg-slate-400'}`} 
+                            style={{ width: `${pct}%` }}
+                          ></div>
+                        </div>
                       </div>
                     )}
                   </div>
-                </div>
-              )}
-              <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-4 flex-1 overflow-y-auto flex flex-col">
-                <div className="flex justify-between items-center mb-4">
-                  <h3 className="font-bold text-gray-900">Trạng thái học sinh</h3>
-                  {!isScannerOnly ? (
-                    <div className="flex gap-2">
-                      <select 
-                        value={selectedClassId}
-                        onChange={(e) => setSelectedClassId(e.target.value)}
-                        className="text-sm border border-gray-300 rounded-lg px-2 py-1 outline-none focus:border-amber-500"
-                      >
-                        <option value="">-- Chọn lớp --</option>
-                        {classes.map(c => (
-                          <option key={c.id} value={c.id}>{c.name}</option>
-                        ))}
-                      </select>
-                      <button 
-                        onClick={() => setShowClassModal(true)}
-                        className="text-sm bg-indigo-50 text-indigo-600 px-2 py-1 rounded-lg hover:bg-indigo-100 font-medium"
-                      >
-                        + Lớp mới
-                      </button>
+                );
+              })}
+
+              {currentQ.type === 'true_false' && (['A', 'B'] as const).map((opt) => {
+                const isCorrect = currentQ.correctAnswer === opt;
+                const showHighlight = session.paperModeState === 'showing_answer' && isCorrect;
+                const count = answerCounts[opt];
+                const pct = scannedCount > 0 ? Math.round((count / scannedCount) * 100) : 0;
+
+                return (
+                  <div 
+                    key={opt} 
+                    className={`p-5 rounded-2xl border-2 transition-all flex flex-col justify-between shadow-xs ${
+                      showHighlight 
+                        ? 'border-emerald-500 bg-emerald-50/90 ring-4 ring-emerald-200' 
+                        : 'border-gray-200 bg-white'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-3">
+                        <span className={`w-11 h-11 rounded-xl font-black text-xl flex items-center justify-center shrink-0 border ${
+                          showHighlight ? 'bg-emerald-600 border-emerald-700 text-white shadow-sm' : 'bg-gray-100 border-gray-300 text-gray-800'
+                        }`}>
+                          {opt}
+                        </span>
+                        <span className={`text-xl font-bold ${showHighlight ? 'text-emerald-950' : 'text-gray-900'}`}>
+                          {opt === 'A' ? 'Đúng' : 'Sai'}
+                        </span>
+                      </div>
+
+                      {showHighlight && (
+                        <span className="text-xs font-black bg-emerald-600 text-white px-3 py-1 rounded-full flex items-center gap-1">
+                          <CheckCircle2 size={14} /> ĐÁP ÁN ĐÚNG
+                        </span>
+                      )}
                     </div>
-                  ) : (
-                    selectedClassId && (
-                      <span className="text-xs bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-full font-semibold">
-                        {classes.find(c => c.id === selectedClassId)?.name || 'Lớp học'}
-                      </span>
-                    )
-                  )}
-                </div>
-                
-                {selectedClassId ? (
-                  <div className="flex-1 overflow-y-auto pr-2 space-y-2">
-                    {[...(classes.find(c => c.id === selectedClassId)?.students || [])]
-                      .sort((a, b) => {
-                        const hasA = scannedAnswers[a.id] ? 1 : 0;
-                        const hasB = scannedAnswers[b.id] ? 1 : 0;
-                        if (hasA !== hasB) return hasB - hasA;
-                        return Number(a.id) - Number(b.id);
-                      })
-                      .map(student => {
-                      const answer = scannedAnswers[student.id];
-                      return (
-                        <div key={student.id} className={`flex items-center justify-between p-3 rounded-xl border-2 transition-all ${answer ? 'bg-green-50 border-green-500 shadow-sm' : 'bg-gray-50 border-gray-200 opacity-80'}`}>
-                          <div className="flex items-center gap-3">
-                            <span className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold shadow-sm ${answer ? 'bg-green-500 text-white' : 'bg-gray-200 text-gray-500'}`}>
-                              {student.id}
-                            </span>
-                            <span className={`font-bold text-sm ${answer ? 'text-green-800' : 'text-gray-500'}`}>{student.name}</span>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            {answer ? (
-                              <CheckCircle2 className="text-green-500" size={24} />
-                            ) : (
-                              <span className="text-xs font-medium text-gray-400 bg-gray-100 px-2 py-1 rounded-md flex items-center gap-1">
-                                Đang chờ
-                              </span>
-                            )}
-                          </div>
+
+                    {session.paperModeState === 'showing_answer' && (
+                      <div className="mt-3 pt-2 border-t border-gray-200/60">
+                        <div className="flex justify-between items-center text-xs font-bold text-gray-600 mb-1">
+                          <span>{count} học sinh chọn</span>
+                          <span>{pct}%</span>
                         </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-5 sm:grid-cols-8 lg:grid-cols-5 gap-2 content-start">
-                    {Array.from({ length: 60 })
-                      .map((_, i) => ({ id: String(i + 1) }))
-                      .sort((a, b) => {
-                        const hasA = scannedAnswers[a.id] ? 1 : 0;
-                        const hasB = scannedAnswers[b.id] ? 1 : 0;
-                        if (hasA !== hasB) return hasB - hasA;
-                        return Number(a.id) - Number(b.id);
-                      })
-                      .map(({ id }) => {
-                      const answer = scannedAnswers[id];
-                      return (
-                        <div 
-                          key={id} 
-                          className={`aspect-square rounded-xl flex items-center justify-center text-lg font-bold border-2 transition-all ${
-                            answer 
-                              ? 'bg-green-50 border-green-500 text-green-700 shadow-sm' 
-                              : 'bg-gray-50 border-gray-200 text-gray-400 opacity-70'
-                          }`}
-                        >
-                          {id}
+                        <div className="w-full bg-gray-200 rounded-full h-2 overflow-hidden">
+                          <div className={`h-full ${isCorrect ? 'bg-emerald-500' : 'bg-slate-400'}`} style={{ width: `${pct}%` }}></div>
                         </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-              
-              {/* Phone Controls */}
-              {isMasterPhone && (
-                <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-4 mt-auto flex flex-col gap-3">
-                  <h3 className="font-bold text-gray-900 text-center mb-2">Điều khiển phiên thi</h3>
-                  <div className="grid grid-cols-2 gap-3">
-                    {session.paperModeState !== 'question_active' && session.paperModeState !== 'showing_answer' ? (
-                      <button 
-                        onClick={() => api.updatePaperModeControl(sessionId!, { paperModeState: 'question_active' })}
-                        className="col-span-2 py-3 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-bold transition-colors shadow-sm"
-                      >
-                        Bắt đầu câu hỏi
-                      </button>
-                    ) : session.paperModeState === 'question_active' ? (
-                      <button 
-                        onClick={() => api.updatePaperModeControl(sessionId!, { paperModeState: 'showing_answer' })}
-                        className="col-span-2 py-3 bg-purple-600 hover:bg-purple-700 text-white rounded-xl font-bold transition-colors shadow-sm"
-                      >
-                        Kết thúc & Hiện đáp án
-                      </button>
-                    ) : (
-                      <button 
-                        onClick={handleNextQuestion}
-                        disabled={isSaving}
-                        className="col-span-2 py-3 bg-gray-900 hover:bg-gray-800 text-white rounded-xl font-bold transition-colors shadow-sm disabled:opacity-50"
-                      >
-                        {currentQuestionIdx < quiz.questions.length - 1 ? 'Chuyển câu tiếp theo' : (isSaving ? 'Đang lưu...' : 'Kết thúc & Lưu')}
-                      </button>
+                      </div>
                     )}
                   </div>
-                </div>
-              )}
+                );
+              })}
             </div>
-          </>
+          </div>
         )}
       </main>
 
+      {/* Connect Phone QR Modal */}
+      {showConnectPhone && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="bg-white rounded-3xl w-full max-w-md overflow-hidden shadow-2xl p-8 flex flex-col items-center text-center">
+            <div className="w-16 h-16 bg-indigo-100 text-indigo-600 rounded-2xl flex items-center justify-center mb-4 shadow-inner">
+              <Smartphone size={36} />
+            </div>
+            <h3 className="text-2xl font-extrabold text-gray-900 mb-2">Kết nối Điện thoại quét thẻ</h3>
+            <p className="text-sm text-gray-600 mb-6 leading-relaxed">
+              Dùng camera điện thoại quét mã QR bên dưới để làm thiết bị quét thẻ bài tập và điều khiển phiên thi từ xa mà không cần đăng nhập.
+            </p>
+
+            <div className="bg-white p-5 rounded-2xl shadow-md border-2 border-indigo-100 mb-6">
+              <QRCodeSVG 
+                value={`${window.location.origin}${window.location.pathname}?scanner=true`}
+                size={220}
+                level="M"
+              />
+            </div>
+
+            <button 
+              onClick={() => setShowConnectPhone(false)}
+              className="w-full py-3 bg-gray-900 hover:bg-gray-800 text-white font-bold rounded-xl transition-colors shadow-sm"
+            >
+              Đóng cửa sổ mã QR
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Create Class Modal */}
       {showClassModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50 backdrop-blur-sm">
-          <div className="bg-white rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
-            <div className="p-4 border-b border-gray-100 flex justify-between items-center bg-gray-50">
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50 backdrop-blur-sm">
+          <div className="bg-white rounded-3xl w-full max-w-md overflow-hidden shadow-2xl">
+            <div className="p-5 border-b border-gray-100 flex justify-between items-center bg-gray-50">
               <h3 className="font-bold text-gray-900 flex items-center gap-2">
                 <Users size={20} className="text-indigo-500" />
-                Tạo lớp học mới
+                Tạo danh sách lớp học mới
               </h3>
               <button onClick={() => setShowClassModal(false)} className="text-gray-400 hover:text-gray-600">
                 <XCircle size={24} />
@@ -701,68 +997,40 @@ export default function PaperMode() {
             </div>
             <div className="p-6 space-y-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Tên lớp</label>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Tên lớp học</label>
                 <input 
                   type="text" 
                   value={newClassName}
                   onChange={(e) => setNewClassName(e.target.value)}
                   placeholder="VD: Lớp 10A1"
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none"
+                  className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none font-medium"
                 />
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Danh sách học sinh</label>
-                <p className="text-xs text-gray-500 mb-2">Dán danh sách theo định dạng: "Số_thứ_tự Họ_và_tên" trên mỗi dòng. VD:<br/>1 Nguyễn Văn A<br/>2 Trần Thị B</p>
+                <p className="text-xs text-gray-500 mb-2">Nhập mỗi dòng 1 học sinh theo cú pháp: "Số_thứ_tự Họ_và_tên"<br/>VD:<br/>1 Nguyễn Văn A<br/>2 Trần Thị B</p>
                 <textarea 
                   value={newClassStudents}
                   onChange={(e) => setNewClassStudents(e.target.value)}
                   placeholder="1 Nguyễn Văn A&#10;2 Trần Thị B"
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none h-48 resize-none font-mono text-sm"
+                  className="w-full px-3 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none h-44 resize-none font-mono text-sm"
                 />
               </div>
             </div>
             <div className="p-4 border-t border-gray-100 bg-gray-50 flex justify-end gap-3">
               <button 
                 onClick={() => setShowClassModal(false)}
-                className="px-4 py-2 text-gray-600 font-medium hover:bg-gray-200 rounded-lg transition-colors text-sm"
+                className="px-4 py-2 text-gray-600 font-medium hover:bg-gray-200 rounded-xl transition-colors text-sm"
               >
                 Hủy
               </button>
               <button 
                 onClick={handleCreateClass}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg shadow-sm transition-colors text-sm"
+                className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-sm transition-colors text-sm"
               >
                 Lưu lớp học
               </button>
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* Connect Phone Modal */}
-      {showConnectPhone && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50 backdrop-blur-sm">
-          <div className="bg-white rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl p-8 flex flex-col items-center text-center">
-            <div className="w-16 h-16 bg-indigo-100 text-indigo-600 rounded-full flex items-center justify-center mb-4">
-              <Smartphone size={32} />
-            </div>
-            <h3 className="text-2xl font-bold text-gray-900 mb-2">Sử dụng điện thoại</h3>
-            <p className="text-gray-600 mb-8">
-              Quét mã QR dưới đây bằng điện thoại của bạn để dùng làm máy quét đáp án.
-            </p>
-            <div className="bg-white p-4 rounded-2xl shadow-sm border-2 border-gray-100 mb-8">
-              <QRCodeSVG 
-                value={`${window.location.origin}${window.location.pathname}?scanner=true`}
-                size={200}
-                level="M"
-              />
-            </div>
-            <button 
-              onClick={() => setShowConnectPhone(false)}
-              className="w-full py-3 bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold rounded-xl transition-colors"
-            >
-              Đóng
-            </button>
           </div>
         </div>
       )}
