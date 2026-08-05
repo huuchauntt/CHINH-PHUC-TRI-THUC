@@ -353,7 +353,7 @@ export default function Player() {
             <>
           <div className="space-y-4">
             {/* Player Name is always needed for Session (if class exists) */}
-            {(gameMode === 'session' && !pin) && (
+            {(gameMode === 'session') && (
               <input 
                 type="text" 
                 value={playerName}
@@ -478,7 +478,7 @@ export default function Player() {
   const currentQ = questions[currentQuestionIdx];
 
   return (
-    <div className="min-h-screen bg-orange-50 flex flex-col font-sans selection:bg-amber-200">
+    <div className="h-[100dvh] overflow-hidden bg-orange-50 flex flex-col font-sans selection:bg-amber-200">
       {/* Header */}
       <header className="bg-amber-100/80 backdrop-blur-md px-4 py-3 shadow-sm flex justify-between items-center sticky top-0 z-10 border-b border-amber-200">
         <div className="flex items-center gap-3">
@@ -501,25 +501,25 @@ export default function Player() {
       </div>
 
       {/* Question Area */}
-      <main className="flex-1 flex flex-col p-4 max-w-2xl mx-auto w-full overflow-y-auto">
-        <div className="flex-1 flex flex-col justify-center mb-6 space-y-6">
-          <div className="bg-white rounded-3xl shadow-xl shadow-orange-200/50 p-6 sm:p-8 border border-amber-100 relative overflow-hidden">
+      <main className="flex-1 flex flex-col p-3 sm:p-4 max-w-3xl mx-auto w-full overflow-hidden">
+        <div className="flex-1 min-h-0 flex flex-col mb-4 space-y-3 sm:space-y-4">
+          <div className="shrink-0 bg-white rounded-3xl shadow-xl shadow-orange-200/50 p-4 sm:p-6 border border-amber-100 relative overflow-hidden">
             <div className="absolute top-0 left-0 w-full h-1.5 bg-gradient-to-r from-rose-500 via-orange-500 to-amber-500"></div>
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-gray-800 text-center leading-snug">
+            <h2 className="text-xl sm:text-2xl font-extrabold text-gray-800 text-center leading-snug max-h-[30vh] overflow-y-auto">
               {currentQ.question}
             </h2>
           </div>
           
           {currentQ.imageUrl && (
-            <div className="w-full rounded-3xl overflow-hidden shadow-lg border-4 border-white bg-white flex justify-center relative group">
+            <div className="flex-1 min-h-0 w-full rounded-3xl overflow-hidden shadow-lg border-4 border-white bg-white flex justify-center relative group">
               <div className="absolute inset-0 bg-gradient-to-t from-black/10 to-transparent opacity-0 group-hover:opacity-100 transition-opacity"></div>
-              <img src={getDirectMediaUrl(currentQ.imageUrl, 'image')} alt="Question media" className="w-full h-auto object-contain max-h-64 sm:max-h-80 transition-transform duration-500 group-hover:scale-[1.02]" referrerPolicy="no-referrer" />
+              <img src={getDirectMediaUrl(currentQ.imageUrl, 'image')} alt="Question media" className="w-full h-full object-contain transition-transform duration-500 group-hover:scale-[1.02]" referrerPolicy="no-referrer" />
             </div>
           )}
           
           {currentQ.audioUrl && (
-            <div className="w-full bg-white p-4 rounded-3xl shadow-lg border border-gray-100">
-              <audio controls className="w-full h-12">
+            <div className="shrink-0 w-full bg-white p-3 sm:p-4 rounded-3xl shadow-lg border border-gray-100">
+              <audio controls className="w-full h-10 sm:h-12">
                 <source src={getDirectMediaUrl(currentQ.audioUrl, 'audio')} />
                 Trình duyệt của bạn không hỗ trợ thẻ audio.
               </audio>
@@ -527,8 +527,8 @@ export default function Player() {
           )}
           
           {currentQ.videoUrl && (
-            <div className="w-full rounded-3xl overflow-hidden shadow-lg border-4 border-gray-900 flex justify-center bg-gray-900">
-              <video controls className="w-full h-auto max-h-64 sm:max-h-80 object-contain">
+            <div className="flex-1 min-h-0 w-full rounded-3xl overflow-hidden shadow-lg border-4 border-gray-900 flex justify-center bg-gray-900">
+              <video controls className="w-full h-full object-contain">
                 <source src={getDirectMediaUrl(currentQ.videoUrl, 'video')} />
                 Trình duyệt của bạn không hỗ trợ thẻ video.
               </video>
@@ -538,12 +538,12 @@ export default function Player() {
 
         {/* Options */}
         {(!currentQ.type || currentQ.type === 'multiple_choice') && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 pb-8">
+          <div className="shrink-0 grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3 pb-2 sm:pb-4">
             {(['A', 'B', 'C', 'D'] as const).map((opt) => {
               const isSelected = selectedAnswer === opt;
               const isCorrect = currentQ.correctAnswer === opt;
               
-              let btnClass = "relative p-4 sm:p-5 rounded-2xl border-b-4 text-left font-bold text-lg transition-all duration-200 transform ";
+              let btnClass = "relative p-3 sm:p-4 rounded-2xl border-b-4 text-left font-bold text-base sm:text-lg transition-all duration-200 transform ";
               
               if (!isAnswerChecked) {
                 btnClass += "bg-white border-orange-200 text-gray-700 hover:-translate-y-1 hover:border-orange-400 hover:shadow-lg active:translate-y-0 active:border-b-0 active:mt-1";

@@ -6,9 +6,10 @@ import { QRCodeSVG } from 'qrcode.react';
 import { 
   ArrowLeft, Camera, CheckCircle2, XCircle, Users, ChevronRight, Save, 
   Smartphone, Monitor, Trophy, Medal, BarChart2, Play, StopCircle, 
-  QrCode, Check, Award, RefreshCw, Eye, CameraOff, Plus, UserCheck, UserX
+  QrCode, Check, Award, RefreshCw, Eye, CameraOff, Plus, UserCheck, UserX, LogIn
 } from 'lucide-react';
 import { api } from '../services/api';
+import { signInWithGoogle } from '../services/firebase';
 import { Session, Quiz, Question, Class } from '../types';
 import { getDirectMediaUrl } from '../lib/utils';
 import { useAuth } from '../App';
@@ -302,8 +303,9 @@ export default function PaperMode() {
         currentQuestionIdx: 0,
         scannedAnswers: {}
       });
-    } catch (error) {
+    } catch (error: any) {
       console.error("Failed to start session", error);
+      alert("Lỗi: Không thể bắt đầu. Vui lòng đảm bảo bạn đã đăng nhập tài khoản giáo viên trên điện thoại, hoặc cập nhật Firestore Rules (quyền truy cập database) để cho phép điện thoại cập nhật trạng thái trò chơi.");
     }
   };
 
@@ -320,21 +322,27 @@ export default function PaperMode() {
     if (!quiz || !sessionId) return;
     const currentQ = quiz.questions[currentQuestionIdx];
     
-    // Calculate & accumulate scores for current question
-    const newScores = { ...totalScores };
-    Object.entries(scannedAnswers).forEach(([studentId, answer]) => {
-      if (answer === currentQ.correctAnswer) {
-        newScores[studentId] = (newScores[studentId] || 0) + 10;
-      } else if (newScores[studentId] === undefined) {
-        newScores[studentId] = 0;
-      }
-    });
-    setTotalScores(newScores);
-
     // Save history
     const newHistory = { ...questionHistory, [currentQuestionIdx]: scannedAnswers };
     setQuestionHistory(newHistory);
     
+    // Calculate & accumulate scores for all questions up to now securely from history
+    const newScores: Record<string, number> = {};
+    Object.entries(newHistory).forEach(([qIdxStr, ansMap]) => {
+      const qIdx = Number(qIdxStr);
+      const q = quiz.questions[qIdx];
+      if (!q) return;
+      Object.entries(ansMap).forEach(([studentId, answer]) => {
+        if (newScores[studentId] === undefined) {
+          newScores[studentId] = 0;
+        }
+        if (answer === q.correctAnswer) {
+          newScores[studentId] += 10;
+        }
+      });
+    });
+    setTotalScores(newScores);
+
     // Reset for next question
     setScannedAnswers({});
 
@@ -426,6 +434,32 @@ export default function PaperMode() {
   // RENDER PHONE SCANNER VIEW (isScannerOnly)
   // =========================================
   if (isScannerOnly) {
+    if (!loading && !user) {
+      return (
+        <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center p-6 text-center select-none">
+           <div className="w-20 h-20 bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded-3xl flex items-center justify-center mb-6 shadow-inner">
+             <Smartphone size={40} />
+           </div>
+           <h2 className="text-2xl font-black text-slate-100 mb-4">Xác thực điều khiển</h2>
+           <p className="text-sm text-slate-400 mb-8 max-w-sm leading-relaxed font-medium">
+             Để có thể bấm các nút điều khiển, bạn cần đăng nhập <strong className="text-amber-400">cùng một tài khoản Google</strong> mà bạn đang mở trên máy tính.
+           </p>
+           <button 
+             onClick={async () => {
+               try {
+                 await signInWithGoogle();
+               } catch (e: any) {
+                 alert('Đăng nhập thất bại: ' + e.message);
+               }
+             }}
+             className="w-full max-w-sm py-4 bg-white hover:bg-slate-200 text-slate-900 rounded-2xl font-black text-sm flex items-center justify-center gap-3 shadow-xl active:scale-95 transition-all"
+           >
+             <LogIn size={20} /> ĐĂNG NHẬP BẰNG GOOGLE
+           </button>
+        </div>
+      );
+    }
+
     return (
       <div className="min-h-screen bg-slate-950 text-white flex flex-col justify-between select-none">
         {/* Phone Header */}
@@ -764,6 +798,7 @@ export default function PaperMode() {
                         <th className="p-3.5">Số TT</th>
                         <th className="p-3.5">Họ và Tên học sinh</th>
                         <th className="p-3.5 text-center">Số câu đúng</th>
+                        <th className="p-3.5">Chi tiết đáp án</th>
                         <th className="p-3.5 text-right">Tổng điểm</th>
                       </tr>
                     </thead>
@@ -777,6 +812,39 @@ export default function PaperMode() {
                             <span className="bg-emerald-500/20 text-emerald-300 px-2.5 py-1 rounded-full text-xs font-extrabold border border-emerald-500/30">
                               {st.correctCount}/{quiz.questions.length}
                             </span>
+                          </td>
+                          <td className="p-3.5">
+                            <div className="inline-block border border-slate-700 rounded overflow-x-auto max-w-[300px] md:max-w-[450px]">
+                              <table className="border-collapse text-center whitespace-nowrap">
+                                <thead>
+                                  <tr className="bg-slate-800 text-[10px] font-bold text-slate-400 border-b border-slate-700">
+                                    {quiz.questions.map((_, qIdx) => (
+                                      <th key={qIdx} className={`px-2 py-0.5 font-bold min-w-[28px] ${qIdx < quiz.questions.length - 1 ? 'border-r border-slate-700' : ''}`}>
+                                        {qIdx + 1}
+                                      </th>
+                                    ))}
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  <tr className="text-[11px] font-black uppercase">
+                                    {quiz.questions.map((q, qIdx) => {
+                                      const studentAns = questionHistory[qIdx]?.[st.id] || '-';
+                                      const isCorrect = studentAns === q.correctAnswer;
+                                      const isSkipped = studentAns === '-';
+                                      return (
+                                        <td key={qIdx} title={`Câu ${qIdx + 1}. Chọn: ${studentAns} / Đúng: ${q.correctAnswer}`} className={`px-2 py-0.5 ${qIdx < quiz.questions.length - 1 ? 'border-r border-slate-700/50' : ''} ${
+                                          isCorrect ? 'text-blue-400 bg-blue-500/10' : 
+                                          isSkipped ? 'text-slate-500 bg-slate-800/50' : 
+                                          'text-red-500 bg-red-500/10'
+                                        }`}>
+                                          {studentAns}
+                                        </td>
+                                      );
+                                    })}
+                                  </tr>
+                                </tbody>
+                              </table>
+                            </div>
                           </td>
                           <td className="p-3.5 text-right font-black text-amber-400 text-base">{st.score} đ</td>
                         </tr>
@@ -978,16 +1046,20 @@ export default function PaperMode() {
                         )}
                       </div>
 
-                      {/* Choice statistics bar when showing answer (Requirement 4) */}
+                      {/* Choice statistics bar when showing answer */}
                       {session.paperModeState === 'showing_answer' && (
-                        <div className="mt-3 pt-2 border-t border-slate-800">
-                          <div className="flex justify-between items-center text-xs font-bold text-slate-400 mb-1">
-                            <span>{count} học sinh chọn</span>
-                            <span>{pct}%</span>
+                        <div className="mt-4 pt-3 border-t border-slate-700/50">
+                          <div className="flex justify-between items-end mb-2">
+                            <span className="text-sm font-bold text-slate-300">
+                              <strong className={`text-lg ${count > 0 ? 'text-white' : 'text-slate-500'}`}>{count}</strong> học sinh chọn
+                            </span>
+                            <span className={`text-sm font-black ${count > 0 ? (isCorrect ? 'text-emerald-400' : 'text-slate-300') : 'text-slate-500'}`}>
+                              {pct}%
+                            </span>
                           </div>
-                          <div className="w-full bg-slate-800 rounded-full h-2 overflow-hidden">
+                          <div className="w-full bg-slate-900 rounded-full h-3 overflow-hidden shadow-inner">
                             <div 
-                              className={`h-full ${isCorrect ? 'bg-emerald-500' : 'bg-slate-600'}`} 
+                              className={`h-full transition-all duration-1000 ${isCorrect ? 'bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.5)]' : 'bg-slate-500'}`} 
                               style={{ width: `${pct}%` }}
                             ></div>
                           </div>
@@ -1032,13 +1104,20 @@ export default function PaperMode() {
                       </div>
 
                       {session.paperModeState === 'showing_answer' && (
-                        <div className="mt-3 pt-2 border-t border-slate-800">
-                          <div className="flex justify-between items-center text-xs font-bold text-slate-400 mb-1">
-                            <span>{count} học sinh chọn</span>
-                            <span>{pct}%</span>
+                        <div className="mt-4 pt-3 border-t border-slate-700/50">
+                          <div className="flex justify-between items-end mb-2">
+                            <span className="text-sm font-bold text-slate-300">
+                              <strong className={`text-lg ${count > 0 ? 'text-white' : 'text-slate-500'}`}>{count}</strong> học sinh chọn
+                            </span>
+                            <span className={`text-sm font-black ${count > 0 ? (isCorrect ? 'text-emerald-400' : 'text-slate-300') : 'text-slate-500'}`}>
+                              {pct}%
+                            </span>
                           </div>
-                          <div className="w-full bg-slate-800 rounded-full h-2 overflow-hidden">
-                            <div className={`h-full ${isCorrect ? 'bg-emerald-500' : 'bg-slate-600'}`} style={{ width: `${pct}%` }}></div>
+                          <div className="w-full bg-slate-900 rounded-full h-3 overflow-hidden shadow-inner">
+                            <div 
+                              className={`h-full transition-all duration-1000 ${isCorrect ? 'bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.5)]' : 'bg-slate-500'}`} 
+                              style={{ width: `${pct}%` }}
+                            ></div>
                           </div>
                         </div>
                       )}
@@ -1068,18 +1147,23 @@ export default function PaperMode() {
                 {currentStudentsList.map(student => {
                   const isScanned = Boolean(scannedAnswers[student.id]);
                   const scannedChoice = scannedAnswers[student.id];
+                  const isCorrect = scannedChoice === currentQ.correctAnswer;
+                  const showResult = session.paperModeState === 'showing_answer' && isScanned;
 
                   return (
                     <div
                       key={student.id}
                       className={`p-2.5 rounded-xl border transition-all flex items-center justify-between text-xs font-bold ${
-                        isScanned 
-                          ? 'bg-emerald-600 border-emerald-400 text-white shadow-sm ring-1 ring-emerald-400/40' 
-                          : 'bg-slate-900/80 border-slate-700/80 text-slate-400 font-medium'
+                        showResult 
+                          ? (isCorrect ? 'bg-blue-600 border-blue-400 text-white shadow-sm ring-1 ring-blue-400/40' : 'bg-red-600 border-red-400 text-white shadow-sm ring-1 ring-red-400/40')
+                          : isScanned 
+                            ? 'bg-emerald-600 border-emerald-400 text-white shadow-sm ring-1 ring-emerald-400/40' 
+                            : 'bg-slate-900/80 border-slate-700/80 text-slate-400 font-medium'
                       }`}
                     >
                       <div className="flex items-center gap-2 overflow-hidden">
                         <span className={`w-6 h-6 rounded-lg text-[11px] font-black flex items-center justify-center shrink-0 ${
+                          showResult ? (isCorrect ? 'bg-white text-blue-800' : 'bg-white text-red-800') :
                           isScanned ? 'bg-white text-emerald-800' : 'bg-slate-800 text-slate-400 border border-slate-700'
                         }`}>
                           #{student.id}
@@ -1088,9 +1172,9 @@ export default function PaperMode() {
                       </div>
 
                       {isScanned ? (
-                        <div className="flex items-center gap-1 text-emerald-100 shrink-0">
-                          {session.paperModeState === 'showing_answer' && scannedChoice && (
-                            <span className="bg-white text-emerald-800 px-1.5 py-0.5 rounded text-[10px] font-black">
+                        <div className={`flex items-center gap-1 shrink-0 ${showResult ? (isCorrect ? 'text-blue-100' : 'text-red-100') : 'text-emerald-100'}`}>
+                          {showResult && scannedChoice && (
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-black ${isCorrect ? 'bg-white text-blue-800' : 'bg-white text-red-800'}`}>
                               {scannedChoice}
                             </span>
                           )}
