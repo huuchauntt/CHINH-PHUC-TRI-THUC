@@ -572,7 +572,7 @@ export default function Player() {
                     }`}>
                       {opt}
                     </span>
-                    <span className="flex-1 leading-tight">{currentQ[`option${opt}` as keyof Question]}</span>
+                    <span className="flex-1 leading-tight">{String(currentQ[`option${opt}` as keyof Question] || '')}</span>
                     
                     {isAnswerChecked && isCorrect && (
                       <div className="absolute right-4 w-8 h-8 bg-white rounded-full flex items-center justify-center shadow-sm animate-bounce">

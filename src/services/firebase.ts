@@ -7,17 +7,30 @@ import { getFirestore } from 'firebase/firestore';
 const configs = import.meta.glob('/firebase-applet-config.json', { eager: true });
 const firebaseConfig: any = (configs['/firebase-applet-config.json'] as any)?.default || {};
 
+const apiKey = import.meta.env.VITE_FIREBASE_API_KEY || firebaseConfig.apiKey;
+const projectId = import.meta.env.VITE_FIREBASE_PROJECT_ID || firebaseConfig.projectId;
+
 const finalConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || firebaseConfig.apiKey,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || firebaseConfig.authDomain,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || firebaseConfig.projectId,
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || firebaseConfig.storageBucket,
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || firebaseConfig.messagingSenderId,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || firebaseConfig.appId,
-  firestoreDatabaseId: import.meta.env.VITE_FIRESTORE_DATABASE_ID || firebaseConfig.firestoreDatabaseId
+  apiKey: apiKey || 'AIzaSyDummyKeyForVercelDemoModeOnly',
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || firebaseConfig.authDomain || 'demo-app.firebaseapp.com',
+  projectId: projectId || 'demo-app',
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || firebaseConfig.storageBucket || 'demo-app.appspot.com',
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || firebaseConfig.messagingSenderId || '123456789012',
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || firebaseConfig.appId || '1:123456789012:web:1234567890abcdef',
+  firestoreDatabaseId: import.meta.env.VITE_FIRESTORE_DATABASE_ID || firebaseConfig.firestoreDatabaseId || '(default)'
 };
 
-const app = initializeApp(finalConfig);
+let app: any;
+try {
+  app = initializeApp(finalConfig);
+} catch (error) {
+  console.warn("Firebase initializeApp warning, falling back to safe init:", error);
+  app = initializeApp({
+    apiKey: 'AIzaSyDummyKeyForVercelDemoModeOnly',
+    projectId: 'demo-app'
+  }, 'fallback-app');
+}
+
 export const db = getFirestore(app, finalConfig.firestoreDatabaseId || '(default)');
 export const auth = getAuth(app);
 

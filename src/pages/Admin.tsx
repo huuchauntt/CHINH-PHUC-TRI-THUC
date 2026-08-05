@@ -1258,7 +1258,7 @@ export default function Admin() {
                                     return (
                                       <div key={opt} className={`p-2 rounded-lg text-sm border ${isCorrect ? 'bg-green-50 border-green-200 text-green-800 font-medium' : 'bg-gray-50 border-gray-200 text-gray-600'}`}>
                                         <span className="font-bold mr-2">{opt}.</span>
-                                        {q[`option${opt}` as keyof Question]}
+                                        {String(q[`option${opt}` as keyof Question] || '')}
                                         {isCorrect && <CheckCircle2 size={16} className="inline ml-2 text-green-600" />}
                                       </div>
                                     );

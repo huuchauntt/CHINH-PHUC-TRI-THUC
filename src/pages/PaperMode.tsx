@@ -19,18 +19,18 @@ export default function PaperMode() {
   const [session, setSession] = useState<Session | null>(null);
   const [quiz, setQuiz] = useState<Quiz | null>(null);
   const [currentQuestionIdx, setCurrentQuestionIdx] = useState(0);
-  const [isScanning, setIsScanning] = useState(isScannerOnly || true); // Always scan if scanner only
+  const [isScanning, setIsScanning] = useState<boolean>(isScannerOnly || true); // Always scan if scanner only
   const [showConnectPhone, setShowConnectPhone] = useState(false);
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      if (!loading && !user) {
+      if (!loading && !user && !isScannerOnly) {
         alert('Vui lòng đăng nhập bằng tài khoản giáo viên để sử dụng tính năng này!');
         navigate('/');
       }
     }, 1000);
     return () => clearTimeout(timer);
-  }, [user, loading, navigate]);
+  }, [user, loading, navigate, isScannerOnly]);
   
   // Map of studentId -> answer (A, B, C, D)
   const [scannedAnswers, setScannedAnswers] = useState<Record<string, string>>({});
@@ -90,7 +90,9 @@ export default function PaperMode() {
     let unsubscribe: (() => void) | undefined;
     if (sessionId) {
       loadData(sessionId);
-      loadClasses();
+      if (!isScannerOnly) {
+        loadClasses();
+      }
       unsubscribe = api.subscribeToSession(sessionId, (s) => {
         if (s) {
           setSession(s);
@@ -102,7 +104,7 @@ export default function PaperMode() {
     return () => {
       if (unsubscribe) unsubscribe();
     };
-  }, [sessionId]);
+  }, [sessionId, isScannerOnly]);
 
   const loadData = async (id: string) => {
     try {
@@ -113,7 +115,20 @@ export default function PaperMode() {
         setQuiz(q);
         if (s.currentQuestionIdx !== undefined) setCurrentQuestionIdx(s.currentQuestionIdx);
         if (s.scannedAnswers !== undefined) setScannedAnswers(s.scannedAnswers);
-        if (s.classId) setSelectedClassId(s.classId);
+        if (s.classId) {
+          setSelectedClassId(s.classId);
+          try {
+            const cls = await api.getClass(s.classId);
+            if (cls) {
+              setClasses(prev => {
+                if (prev.some(c => c.id === cls.id)) return prev;
+                return [...prev, cls];
+              });
+            }
+          } catch (e) {
+            console.error("Failed to load class for session", e);
+          }
+        }
       }
     } catch (error: any) {
       alert(error.message);
@@ -121,6 +136,7 @@ export default function PaperMode() {
   };
 
   const loadClasses = async () => {
+    if (isScannerOnly) return;
     try {
       const data = await api.getMyClasses();
       setClasses(data);
@@ -334,11 +350,18 @@ export default function PaperMode() {
     <div className="min-h-screen bg-gray-50 flex flex-col">
       <header className="bg-white px-4 py-3 shadow-sm flex justify-between items-center sticky top-0 z-10">
         <div className="flex items-center gap-4">
-          <button onClick={() => navigate('/admin')} className="p-2 hover:bg-gray-100 rounded-full">
+          <button onClick={() => navigate(user ? '/admin' : '/')} className="p-2 hover:bg-gray-100 rounded-full">
             <ArrowLeft size={24} />
           </button>
           <div>
-            <h1 className="text-xl font-bold text-gray-900">Paper Mode: {quiz.title}</h1>
+            <h1 className="text-xl font-bold text-gray-900 flex items-center gap-2">
+              Paper Mode: {quiz.title}
+              {isScannerOnly && (
+                <span className="text-xs bg-amber-100 text-amber-800 px-2.5 py-0.5 rounded-full font-medium">
+                  Máy quét
+                </span>
+              )}
+            </h1>
             <p className="text-sm text-gray-500">
               {session.status === 'finished' ? 'Đã kết thúc' : `Câu ${currentQuestionIdx + 1} / ${quiz.questions.length}`}
             </p>
@@ -445,7 +468,7 @@ export default function PaperMode() {
                             <span className={`w-12 h-12 rounded-full border-2 flex items-center justify-center mr-4 text-2xl shrink-0 shadow-sm ${showHighlight ? 'bg-green-500 border-green-600 text-white' : 'bg-white border-gray-300 text-gray-700'}`}>
                               {opt}
                             </span>
-                            <span className={`break-words line-clamp-3 ${showHighlight ? 'text-green-900' : 'text-gray-800'}`}>{currentQ[`option${opt}` as keyof Question]}</span>
+                            <span className={`break-words line-clamp-3 ${showHighlight ? 'text-green-900' : 'text-gray-800'}`}>{String(currentQ[`option${opt}` as keyof Question] || '')}</span>
                           </div>
                         );
                       })}
@@ -538,24 +561,32 @@ export default function PaperMode() {
               <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-4 flex-1 overflow-y-auto flex flex-col">
                 <div className="flex justify-between items-center mb-4">
                   <h3 className="font-bold text-gray-900">Trạng thái học sinh</h3>
-                  <div className="flex gap-2">
-                    <select 
-                      value={selectedClassId}
-                      onChange={(e) => setSelectedClassId(e.target.value)}
-                      className="text-sm border border-gray-300 rounded-lg px-2 py-1 outline-none focus:border-amber-500"
-                    >
-                      <option value="">-- Chọn lớp --</option>
-                      {classes.map(c => (
-                        <option key={c.id} value={c.id}>{c.name}</option>
-                      ))}
-                    </select>
-                    <button 
-                      onClick={() => setShowClassModal(true)}
-                      className="text-sm bg-indigo-50 text-indigo-600 px-2 py-1 rounded-lg hover:bg-indigo-100 font-medium"
-                    >
-                      + Lớp mới
-                    </button>
-                  </div>
+                  {!isScannerOnly ? (
+                    <div className="flex gap-2">
+                      <select 
+                        value={selectedClassId}
+                        onChange={(e) => setSelectedClassId(e.target.value)}
+                        className="text-sm border border-gray-300 rounded-lg px-2 py-1 outline-none focus:border-amber-500"
+                      >
+                        <option value="">-- Chọn lớp --</option>
+                        {classes.map(c => (
+                          <option key={c.id} value={c.id}>{c.name}</option>
+                        ))}
+                      </select>
+                      <button 
+                        onClick={() => setShowClassModal(true)}
+                        className="text-sm bg-indigo-50 text-indigo-600 px-2 py-1 rounded-lg hover:bg-indigo-100 font-medium"
+                      >
+                        + Lớp mới
+                      </button>
+                    </div>
+                  ) : (
+                    selectedClassId && (
+                      <span className="text-xs bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-full font-semibold">
+                        {classes.find(c => c.id === selectedClassId)?.name || 'Lớp học'}
+                      </span>
+                    )
+                  )}
                 </div>
                 
                 {selectedClassId ? (
