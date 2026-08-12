@@ -110,11 +110,11 @@ export default function Guide() {
                       <ul className="space-y-2 text-gray-600">
                         <li className="flex items-start gap-2">
                           <FileText size={20} className="text-purple-500 shrink-0 mt-0.5" />
-                          <span>Giáo viên sẽ phát cho bạn một thẻ Plickers (mã QR đặc biệt) hoặc phiếu tô trắc nghiệm.</span>
+                          <span>Giáo viên sẽ phát cho bạn một thẻ quét (mã ArUco) hoặc phiếu tô trắc nghiệm.</span>
                         </li>
                         <li className="flex items-start gap-2">
                           <CheckCircle2 size={20} className="text-green-500 shrink-0 mt-0.5" />
-                          <span><strong>Với thẻ Plickers:</strong> Xoay thẻ sao cho chữ cái đáp án bạn chọn (A, B, C, D) hướng lên trên, sau đó giơ cao để giáo viên quét bằng điện thoại.</span>
+                          <span><strong>Với thẻ quét:</strong> Xoay thẻ sao cho chữ cái đáp án bạn chọn (A, B, C, D) hướng lên trên, sau đó giơ cao để giáo viên quét bằng điện thoại.</span>
                         </li>
                         <li className="flex items-start gap-2">
                           <CheckCircle2 size={20} className="text-green-500 shrink-0 mt-0.5" />
@@ -171,10 +171,9 @@ export default function Guide() {
                     <ul className="space-y-3 text-gray-600">
                       <li>Chọn một bộ đề đã lưu và nhấn <strong>"Bắt đầu phiên mới"</strong>.</li>
                       <li><strong>Thi Online:</strong> Học sinh dùng thiết bị cá nhân nhập mã PIN để tham gia. Giáo viên điều khiển tiến độ chuyển câu hỏi.</li>
-                      <li><strong>Thi trên Giấy (Paper Mode):</strong> Chọn lớp học, in thẻ Plickers/phiếu tô cho học sinh. Giáo viên dùng camera điện thoại quét thẻ của học sinh để nhận đáp án ngay lập tức.</li>
+                      <li><strong>Thi trên Giấy (Paper Mode):</strong> Chọn lớp học, in thẻ ArUco/phiếu tô cho học sinh. Giáo viên dùng camera điện thoại quét thẻ của học sinh để nhận đáp án ngay lập tức.</li>
                     </ul>
                   </section>
-
                   <section>
                     <h3 className="text-xl font-bold text-gray-900 mb-4 flex items-center gap-2 border-b pb-2">
                       <Users className="text-blue-500" />
@@ -183,7 +182,7 @@ export default function Guide() {
                     <ul className="space-y-3 text-gray-600">
                       <li><strong>Lịch sử:</strong> Xem lại các phiên thi đã tổ chức trong tab "Phiên thi".</li>
                       <li><strong>Bảng xếp hạng:</strong> Xem điểm số chi tiết của từng học sinh trong mỗi phiên.</li>
-                      <li><strong>In ấn:</strong> Truy cập mục "In ấn" để tải về và in các thẻ Plickers hoặc phiếu tô trắc nghiệm chuẩn cho học sinh.</li>
+                      <li><strong>In ấn:</strong> Truy cập mục "In ấn" để tải về và in các thẻ ArUco hoặc phiếu tô trắc nghiệm chuẩn cho học sinh.</li>
                     </ul>
                   </section>
                 </div>

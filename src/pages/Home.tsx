@@ -1,3 +1,4 @@
+import toast from 'react-hot-toast';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { BellRing, GraduationCap, Users, LogIn, LogOut, BookOpen } from 'lucide-react';
@@ -19,7 +20,7 @@ export default function Home() {
         currentUser = await signInWithGoogle();
       } catch (error: any) {
         console.error("Login Error:", error);
-        alert(`Đăng nhập thất bại: ${error.message || 'Lỗi không xác định'}. Vui lòng thử lại.`);
+        toast.error(`Đăng nhập thất bại: ${error.message || 'Lỗi không xác định'}. Vui lòng thử lại.`);
         setIsSigningIn(false);
         return;
       }
@@ -40,13 +41,13 @@ export default function Home() {
         if (isTeacher) {
           navigate('/admin');
         } else {
-          alert(`Tài khoản ${currentUser.email} chưa được cấp quyền giáo viên. Vui lòng liên hệ quản trị viên.`);
+          toast.error(`Tài khoản ${currentUser.email} chưa được cấp quyền giáo viên. Vui lòng liên hệ quản trị viên.`);
           if (!user) {
             await logOut();
           }
         }
       } catch (error: any) {
-        alert("Lỗi kiểm tra quyền truy cập. Vui lòng thử lại.");
+        toast.error("Lỗi kiểm tra quyền truy cập. Vui lòng thử lại.");
         console.error(error);
       } finally {
         setIsSigningIn(false);

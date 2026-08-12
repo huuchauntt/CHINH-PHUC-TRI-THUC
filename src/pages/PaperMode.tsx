@@ -1,7 +1,8 @@
+import toast from 'react-hot-toast';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import Webcam from 'react-webcam';
-import jsQR from 'jsqr';
+import aruco from 'js-aruco2';
 import { QRCodeSVG } from 'qrcode.react';
 import { 
   ArrowLeft, Camera, CheckCircle2, XCircle, Users, ChevronRight, Save, 
@@ -31,7 +32,7 @@ export default function PaperMode() {
   useEffect(() => {
     const timer = setTimeout(() => {
       if (!loading && !user && !isScannerOnly) {
-        alert('Vui lòng đăng nhập bằng tài khoản giáo viên để sử dụng tính năng này!');
+        toast.error('Vui lòng đăng nhập bằng tài khoản giáo viên để sử dụng tính năng này!');
         navigate('/');
       }
     }, 1000);
@@ -145,7 +146,7 @@ export default function PaperMode() {
         }
       }
     } catch (error: any) {
-      alert(error.message);
+      toast.error(error.message);
     }
   };
 
@@ -172,7 +173,7 @@ export default function PaperMode() {
 
   const handleCreateClass = async () => {
     if (!newClassName.trim() || !newClassStudents.trim()) {
-      alert('Vui lòng nhập tên lớp và danh sách học sinh!');
+      toast.error('Vui lòng nhập tên lớp và danh sách học sinh!');
       return;
     }
 
@@ -186,7 +187,7 @@ export default function PaperMode() {
     }).filter(s => s !== null) as {id: string, name: string}[];
 
     if (students.length === 0) {
-      alert('Danh sách học sinh không hợp lệ. Vui lòng nhập theo định dạng: "Số_thứ_tự Họ_và_tên" trên mỗi dòng.');
+      toast.error('Danh sách học sinh không hợp lệ. Vui lòng nhập theo định dạng: "Số_thứ_tự Họ_và_tên" trên mỗi dòng.');
       return;
     }
 
@@ -197,20 +198,30 @@ export default function PaperMode() {
       setShowClassModal(false);
       setNewClassName('');
       setNewClassStudents('');
-      alert('Đã tạo lớp thành công!');
+      toast.success('Đã tạo lớp thành công!');
     } catch (error: any) {
-      alert(error.message);
+      toast.error(error.message);
     }
   };
 
+  const frameCountRef = useRef(0);
+
+  const detector = useMemo(() => new aruco.AR.Detector({ dictionaryName: 'ARUCO' }), []);
+
   const processFrame = useCallback(() => {
     if (!isScanning) return;
+
+    frameCountRef.current++;
+    if (frameCountRef.current % 3 !== 0) {
+      requestAnimationFrame(processFrame);
+      return;
+    }
 
     const video = webcamRef.current?.video;
     const canvas = canvasRef.current;
 
     if (video && canvas && video.readyState === video.HAVE_ENOUGH_DATA) {
-      const maxWidth = 600;
+      const maxWidth = 1280;
       const scale = Math.min(1, maxWidth / video.videoWidth);
       canvas.width = video.videoWidth * scale;
       canvas.height = video.videoHeight * scale;
@@ -221,31 +232,32 @@ export default function PaperMode() {
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
         
-        const code = jsQR(imageData.data, imageData.width, imageData.height, {
-          inversionAttempts: "dontInvert",
-        });
+        const markers = detector.detect(imageData);
 
-        if (code) {
-          let studentId = null;
-          if (code.data.startsWith('student:')) {
-            studentId = code.data.split(':')[1];
-          } else if (code.data.startsWith('S') && !isNaN(Number(code.data.substring(1)))) {
-            studentId = code.data.substring(1);
-          } else if (!isNaN(Number(code.data))) {
-            studentId = code.data;
-          }
-
-          if (studentId) {
-            const { topLeftCorner, topRightCorner } = code.location;
-            const dx = topRightCorner.x - topLeftCorner.x;
-            const dy = topRightCorner.y - topLeftCorner.y;
+        if (markers && markers.length > 0) {
+          markers.forEach(marker => {
+            const studentId = String(marker.id);
+            
+            // In js-aruco2, corners[0] is the top-left of the marker, corners[1] is top-right.
+            // So the vector from center to (corners[0]+corners[1])/2 is pointing UP relative to the marker.
+            const center = {
+              x: (marker.corners[0].x + marker.corners[1].x + marker.corners[2].x + marker.corners[3].x) / 4,
+              y: (marker.corners[0].y + marker.corners[1].y + marker.corners[2].y + marker.corners[3].y) / 4
+            };
+            const topEdge = {
+              x: (marker.corners[0].x + marker.corners[1].x) / 2,
+              y: (marker.corners[0].y + marker.corners[1].y) / 2
+            };
+            
+            const dx = topEdge.x - center.x;
+            const dy = topEdge.y - center.y;
             const angle = Math.atan2(dy, dx) * (180 / Math.PI);
             
             let answer = '';
-            if (angle >= -45 && angle < 45) answer = 'A';
-            else if (angle >= -135 && angle < -45) answer = 'B';
-            else if (angle >= 45 && angle < 135) answer = 'D';
-            else answer = 'C';
+            if (angle >= -135 && angle < -45) answer = 'A'; // Top edge is pointing up (-Y)
+            else if (angle >= -45 && angle < 45) answer = 'B'; // Top edge pointing right (+X)
+            else if (angle >= 45 && angle < 135) answer = 'C'; // Top edge pointing down (+Y)
+            else answer = 'D'; // Top edge pointing left (-X)
 
             setScannedAnswers(prev => {
               if (prev[studentId] !== answer) {
@@ -278,7 +290,7 @@ export default function PaperMode() {
               }
               return prev;
             });
-          }
+          });
         }
       }
     }
@@ -305,7 +317,7 @@ export default function PaperMode() {
       });
     } catch (error: any) {
       console.error("Failed to start session", error);
-      alert("Lỗi: Không thể bắt đầu. Vui lòng đảm bảo bạn đã đăng nhập tài khoản giáo viên trên điện thoại, hoặc cập nhật Firestore Rules (quyền truy cập database) để cho phép điện thoại cập nhật trạng thái trò chơi.");
+      toast.error("Lỗi: Không thể bắt đầu. Vui lòng đảm bảo bạn đã đăng nhập tài khoản giáo viên trên điện thoại, hoặc cập nhật Firestore Rules (quyền truy cập database) để cho phép điện thoại cập nhật trạng thái trò chơi.");
     }
   };
 
@@ -378,7 +390,7 @@ export default function PaperMode() {
       });
       setIsSaving(false);
     } catch (error: any) {
-      alert(error.message);
+      toast.error(error.message);
       setIsSaving(false);
     }
   };
@@ -449,7 +461,7 @@ export default function PaperMode() {
                try {
                  await signInWithGoogle();
                } catch (e: any) {
-                 alert('Đăng nhập thất bại: ' + e.message);
+                 toast.error('Đăng nhập thất bại: ' + e.message);
                }
              }}
              className="w-full max-w-sm py-4 bg-white hover:bg-slate-200 text-slate-900 rounded-2xl font-black text-sm flex items-center justify-center gap-3 shadow-xl active:scale-95 transition-all"
@@ -491,7 +503,7 @@ export default function PaperMode() {
               {leaderboard.slice(0, 3).map((st, idx) => (
                 <div key={st.id} className="flex justify-between items-center text-slate-300 font-medium">
                   <span className="truncate">{idx === 0 ? '🥇' : idx === 1 ? '🥈' : '🥉'} #{st.id} {st.name}</span>
-                  <span className="font-bold text-amber-400">{st.score} điểm</span>
+                  <span className="font-bold text-amber-400">{Number(Number(st.score).toFixed(2))} điểm</span>
                 </div>
               ))}
             </div>
@@ -506,7 +518,11 @@ export default function PaperMode() {
                   <Webcam
                     ref={webcamRef}
                     audio={false}
-                    videoConstraints={{ facingMode: "environment" }}
+                    videoConstraints={{ 
+                      facingMode: "environment",
+                      width: { ideal: 1920 },
+                      height: { ideal: 1080 }
+                    }}
                     className="w-full h-full object-cover"
                   />
                   <canvas ref={canvasRef} className="hidden" />
@@ -783,7 +799,7 @@ export default function PaperMode() {
                       <div key={st.id} className={`p-5 rounded-2xl border-2 ${style.bg} flex flex-col items-center text-center shadow-sm relative overflow-hidden`}>
                         <span className="text-xs font-black px-3 py-1 bg-slate-900 rounded-full border border-slate-700 mb-2">{style.badge}</span>
                         <h3 className="text-xl font-black mb-1">#{st.id} {st.name}</h3>
-                        <div className="text-2xl font-black text-amber-400 mb-1">{st.score} điểm</div>
+                        <div className="text-2xl font-black text-amber-400 mb-1">{Number(Number(st.score).toFixed(2))} điểm</div>
                         <p className="text-xs opacity-75">Đúng {st.correctCount} / {quiz.questions.length} câu</p>
                       </div>
                     );
@@ -846,7 +862,7 @@ export default function PaperMode() {
                               </table>
                             </div>
                           </td>
-                          <td className="p-3.5 text-right font-black text-amber-400 text-base">{st.score} đ</td>
+                          <td className="p-3.5 text-right font-black text-amber-400 text-base">{Number(Number(st.score).toFixed(2))} đ</td>
                         </tr>
                       ))}
                     </tbody>

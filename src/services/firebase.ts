@@ -1,8 +1,10 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
+import { getStorage } from 'firebase/storage';
 
 // Use import.meta.glob to optionally load the config file without breaking the build if it's missing
+
 // This is useful for Vercel/Production where we use environment variables instead
 const configs = import.meta.glob('/firebase-applet-config.json', { eager: true });
 const firebaseConfig: any = (configs['/firebase-applet-config.json'] as any)?.default || {};
@@ -33,6 +35,7 @@ try {
 
 export const db = getFirestore(app, finalConfig.firestoreDatabaseId || '(default)');
 export const auth = getAuth(app);
+export const storage = getStorage(app);
 
 export const signInWithGoogle = async () => {
   const provider = new GoogleAuthProvider();

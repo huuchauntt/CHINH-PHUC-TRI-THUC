@@ -1,6 +1,9 @@
+import toast from 'react-hot-toast';
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { ArrowLeft, BrainCircuit, Save, Plus, Database, Play, Trophy, Users, CheckCircle2, Trash2, Filter, History, Image as ImageIcon, Music, Video, Camera, Download, Upload, ScanLine, Settings, Share2, Copy, X, Edit3, PlusCircle, Paperclip, HelpCircle, CheckSquare, ArrowRight, List, Clock } from 'lucide-react';
+import { db, storage } from '../services/firebase';
+import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { api } from '../services/api';
 import { generateQuestions, generateQuestionsFromImage } from '../services/gemini';
 import { Question, Quiz, Session, PlayerScore, Class } from '../types';
@@ -29,6 +32,7 @@ export default function Admin() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [gasUrl, setGasUrl] = useState(localStorage.getItem('GAS_URL') || '');
+  const [geminiKey, setGeminiKey] = useState(localStorage.getItem('GEMINI_API_KEY') || '');
   const [showSettings, setShowSettings] = useState(false);
   const [showGasGuide, setShowGasGuide] = useState(false);
   const [hasDraft, setHasDraft] = useState(false);
@@ -58,7 +62,7 @@ export default function Admin() {
         setQuestions(draft.questions || []);
         setSelectedIndices(new Set(draft.selectedIndices || []));
         setHasDraft(false);
-        alert('Đã tải bản nháp!');
+        toast.success('Đã tải bản nháp!');
       } catch (e) {
         console.error(e);
       }
@@ -81,7 +85,7 @@ export default function Admin() {
     };
     localStorage.setItem('quiz_draft', JSON.stringify(draft));
     setHasDraft(true);
-    alert('Đã lưu bản nháp thành công!');
+    toast.success('Đã lưu bản nháp thành công!');
   };
 
   const handleDeleteQuestion = (indexToRemove: number) => {
@@ -235,11 +239,11 @@ export default function Admin() {
 
   const handleAddTeacher = async () => {
     if (!newTeacherEmail.trim()) {
-      alert('Vui lòng nhập email!');
+      toast.error('Vui lòng nhập email!');
       return;
     }
     if (!newTeacherName.trim()) {
-      alert('Vui lòng nhập họ tên!');
+      toast.error('Vui lòng nhập họ tên!');
       return;
     }
     try {
@@ -247,9 +251,9 @@ export default function Admin() {
       setNewTeacherEmail('');
       setNewTeacherName('');
       loadAllowedTeachers();
-      alert('Đã thêm giáo viên thành công!');
+      toast.success('Đã thêm giáo viên thành công!');
     } catch (error: any) {
-      alert(error.message);
+      toast.error(error.message);
     }
   };
 
@@ -259,7 +263,7 @@ export default function Admin() {
         await api.removeAllowedTeacher(email);
         loadAllowedTeachers();
       } catch (error: any) {
-        alert(error.message);
+        toast.error(error.message);
       }
     });
   };
@@ -340,7 +344,7 @@ export default function Admin() {
 
   const handleGenerate = async () => {
     if (!topic) {
-      alert('Vui lòng nhập chủ đề!');
+      toast.error('Vui lòng nhập chủ đề!');
       return;
     }
     setIsGenerating(true);
@@ -350,7 +354,7 @@ export default function Admin() {
       setSelectedIndices(new Set([...Array.from(selectedIndices), ...generated.map((_, i) => questions.length + i)]));
       if (!quizTopic) setQuizTopic(topic);
     } catch (error: any) {
-      alert(error.message);
+      toast.error(error.message);
     } finally {
       setIsGenerating(false);
     }
@@ -437,9 +441,9 @@ export default function Admin() {
         }
         setQuestions(prev => [...prev, ...parsedQuestions]);
         setSelectedIndices(new Set([...Array.from(selectedIndices), ...parsedQuestions.map((_, idx) => questions.length + idx)]));
-        alert(`Đã tải lên ${parsedQuestions.length} câu hỏi!`);
+        toast.success(`Đã tải lên ${parsedQuestions.length} câu hỏi!`);
       } catch (error) {
-        alert('Lỗi đọc file. Vui lòng đảm bảo file đúng định dạng mẫu.');
+        toast.error('Lỗi đọc file. Vui lòng đảm bảo file đúng định dạng mẫu.');
       }
     };
     reader.readAsBinaryString(file);
@@ -459,9 +463,9 @@ export default function Admin() {
         const generated = await generateQuestionsFromImage(base64Data);
         setQuestions(prev => [...prev, ...generated]);
         setSelectedIndices(new Set([...Array.from(selectedIndices), ...generated.map((_, i) => questions.length + i)]));
-        alert(`Đã trích xuất ${generated.length} câu hỏi từ ảnh!`);
+        toast.success(`Đã trích xuất ${generated.length} câu hỏi từ ảnh!`);
       } catch (error: any) {
-        alert(error.message);
+        toast.error(error.message);
       } finally {
         setIsGenerating(false);
       }
@@ -469,9 +473,32 @@ export default function Admin() {
     if (imageInputRef.current) imageInputRef.current.value = '';
   };
 
+  const uploadMedia = async (file: File): Promise<string> => {
+    try {
+      const timestamp = new Date().getTime();
+      const uniqueFilename = `${timestamp}_${file.name.replace(/[^a-zA-Z0-9.]/g, '_')}`;
+      const storageRef = ref(storage, `media/${uniqueFilename}`);
+      
+      const snapshot = await uploadBytes(storageRef, file);
+      const downloadURL = await getDownloadURL(snapshot.ref);
+      return downloadURL;
+    } catch (firebaseError: any) {
+      console.warn("Firebase Storage upload failed (possibly not enabled or rules missing):", firebaseError);
+      
+      // Fallback to GAS if configured
+      if (gasUrl) {
+        console.log("Falling back to Google Apps Script upload...");
+        return await uploadMediaToGAS(file);
+      } else {
+        toast.error("Lỗi tải lên: Firebase Storage chưa được kích hoạt và chưa có liên kết Google Apps Script. Vui lòng xem hướng dẫn Cài đặt hệ thống (nút ⚙️ góc phải trên).");
+        throw firebaseError;
+      }
+    }
+  };
+
   const uploadMediaToGAS = async (file: File, maxRetries = 3): Promise<string> => {
     if (!gasUrl) {
-      alert('Vui lòng cấu hình Google Apps Script URL (nút Cài đặt góc trên phải) trước khi tải file lên Drive!');
+      toast.error('Vui lòng cấu hình Google Apps Script URL (nút Cài đặt góc trên phải) trước khi tải file lên Drive!');
       setShowSettings(true);
       throw new Error('GAS URL not configured');
     }
@@ -518,63 +545,141 @@ export default function Admin() {
 
   const handleMediaUpload = async (file: File, questionIndex: number, type: 'image' | 'audio' | 'video') => {
     try {
-      const url = await uploadMediaToGAS(file);
+      const url = await uploadMedia(file);
       const newQuestions = [...questions];
       if (type === 'image') newQuestions[questionIndex].imageUrl = url;
       if (type === 'audio') newQuestions[questionIndex].audioUrl = url;
       if (type === 'video') newQuestions[questionIndex].videoUrl = url;
       setQuestions(newQuestions);
-      alert('Tải lên thành công!');
+      toast.success('Tải lên thành công!');
     } catch (error: any) {
-      if (error.message !== 'GAS URL not configured') {
-        alert('Lỗi: ' + error.message);
+      if (error.message !== 'GAS URL not configured' && !error.message?.includes('unauthorized')) {
+        toast.error('Lỗi: ' + error.message);
       }
     }
   };
 
   const handleManualMediaUpload = async (file: File, type: 'image' | 'audio' | 'video') => {
     try {
-      const url = await uploadMediaToGAS(file);
+      const url = await uploadMedia(file);
       setManualQuestion(prev => ({
         ...prev,
         [type === 'image' ? 'imageUrl' : type === 'audio' ? 'audioUrl' : 'videoUrl']: url
       }));
-      alert('Tải lên thành công!');
+      toast.success('Tải lên thành công!');
     } catch (error: any) {
-      if (error.message !== 'GAS URL not configured') {
-        alert('Lỗi: ' + error.message);
+      if (error.message !== 'GAS URL not configured' && !error.message?.includes('unauthorized')) {
+        toast.error('Lỗi: ' + error.message);
       }
     }
   };
 
+  const handleMediaUrlPaste = (questionIndex: number, type: 'image' | 'audio' | 'video') => {
+    const url = prompt(`Nhập link (URL) ${type === 'image' ? 'ảnh' : type === 'audio' ? 'âm thanh' : 'video'}:\n(Bạn có thể dán link từ web, YouTube...)`);
+    if (url && url.trim()) {
+      const newQuestions = [...questions];
+      if (type === 'image') newQuestions[questionIndex].imageUrl = url.trim();
+      if (type === 'audio') newQuestions[questionIndex].audioUrl = url.trim();
+      if (type === 'video') newQuestions[questionIndex].videoUrl = url.trim();
+      setQuestions(newQuestions);
+    }
+  };
+
+  const handleManualMediaUrlPaste = (type: 'image' | 'audio' | 'video') => {
+    const url = prompt(`Nhập link (URL) ${type === 'image' ? 'ảnh' : type === 'audio' ? 'âm thanh' : 'video'}:\n(Bạn có thể dán link từ web, YouTube...)`);
+    if (url && url.trim()) {
+      setManualQuestion(prev => ({
+        ...prev,
+        [type === 'image' ? 'imageUrl' : type === 'audio' ? 'audioUrl' : 'videoUrl']: url.trim()
+      }));
+    }
+  };
+
+
+  const handleQuestionChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const val = e.target.value;
+    
+    if (manualQuestion.type === 'fill_blank') {
+      const underscoreMatch = val.match(/___/g);
+      const bracketMatch = val.match(/\[\d+\]/g);
+      
+      const blanksCount = (underscoreMatch ? underscoreMatch.length : 0) + (bracketMatch ? bracketMatch.length : 0);
+      
+      const currentItems = manualQuestion.fillBlankItems || [];
+      let newItems = [...currentItems];
+      
+      if (blanksCount > newItems.length) {
+        for (let i = newItems.length; i < blanksCount; i++) {
+          newItems.push({
+            id: Date.now().toString() + i,
+            blankId: `Chỗ trống ${i + 1}`,
+            acceptedAnswers: []
+          });
+        }
+      } else if (blanksCount < newItems.length) {
+        newItems = newItems.slice(0, blanksCount);
+      }
+      
+      setManualQuestion({...manualQuestion, question: val, fillBlankItems: newItems});
+    } else {
+      setManualQuestion({...manualQuestion, question: val});
+    }
+  };
+
   const handleAddManual = () => {
+
     if (!manualQuestion.question || !manualQuestion.topic) {
-      alert('Vui lòng điền chủ đề và nội dung câu hỏi!');
+      toast.error('Vui lòng điền chủ đề và nội dung câu hỏi!');
       return;
     }
 
     if (manualQuestion.type === 'multiple_choice') {
       if (!manualQuestion.optionA || !manualQuestion.optionB || !manualQuestion.optionC || !manualQuestion.optionD) {
-        alert('Vui lòng điền đầy đủ 4 đáp án!');
+        toast.error('Vui lòng điền đầy đủ 4 đáp án!');
         return;
       }
     } else if (manualQuestion.type === 'true_false') {
-      manualQuestion.optionA = 'Đúng';
-      manualQuestion.optionB = 'Sai';
-      if (!manualQuestion.correctAnswer) manualQuestion.correctAnswer = 'A';
-    } else if (manualQuestion.type === 'short_answer' || manualQuestion.type === 'fill_blank') {
+      if (manualQuestion.trueFalseItems && manualQuestion.trueFalseItems.length > 0) {
+        for (const item of manualQuestion.trueFalseItems) {
+          if (!item.text) {
+            toast.error('Vui lòng điền đầy đủ thông tin các phát biểu Đúng/Sai!');
+            return;
+          }
+        }
+      } else if (manualQuestion.matchingPairs && manualQuestion.matchingPairs.length > 0) {
+        // legacy check
+      } else {
+        manualQuestion.optionA = 'Đúng';
+        manualQuestion.optionB = 'Sai';
+        if (!manualQuestion.correctAnswer) manualQuestion.correctAnswer = 'A';
+      }
+    } else if (manualQuestion.type === 'fill_blank') {
+      if (manualQuestion.fillBlankItems && manualQuestion.fillBlankItems.length > 0) {
+        for (const item of manualQuestion.fillBlankItems) {
+          if (!item.acceptedAnswers || item.acceptedAnswers.length === 0 || item.acceptedAnswers.some(a => !a.trim())) {
+            toast.error('Vui lòng điền đầy đủ ít nhất 1 đáp án hợp lệ cho mỗi chỗ trống!');
+            return;
+          }
+        }
+      } else if (manualQuestion.matchingPairs && manualQuestion.matchingPairs.length > 0) {
+        // legacy check
+      } else if (!manualQuestion.correctAnswer) {
+        toast.error('Vui lòng nhập đáp án đúng!');
+        return;
+      }
+    } else if (manualQuestion.type === 'short_answer') {
       if (!manualQuestion.correctAnswer) {
-        alert('Vui lòng nhập đáp án đúng!');
+        toast.error('Vui lòng nhập đáp án đúng!');
         return;
       }
     } else if (manualQuestion.type === 'matching') {
       if (!manualQuestion.matchingPairs || manualQuestion.matchingPairs.length < 2) {
-        alert('Vui lòng tạo ít nhất 2 cặp ghép nối!');
+        toast.error('Vui lòng tạo ít nhất 2 cặp ghép nối!');
         return;
       }
       for (const pair of manualQuestion.matchingPairs) {
         if (!pair.left || !pair.right) {
-          alert('Vui lòng điền đầy đủ thông tin các cặp ghép nối!');
+          toast.error('Vui lòng điền đầy đủ thông tin các cặp ghép nối!');
           return;
         }
       }
@@ -618,12 +723,12 @@ export default function Admin() {
   const handleSaveToBank = async () => {
     const questionsToSave = questions.filter((_, idx) => selectedIndices.has(idx));
     if (questionsToSave.length === 0) {
-      alert('Vui lòng chọn ít nhất 1 câu hỏi để lưu vào kho!');
+      toast.error('Vui lòng chọn ít nhất 1 câu hỏi để lưu vào kho!');
       return;
     }
     
     if (!gasUrl) {
-      alert('Vui lòng cấu hình Google Apps Script URL trong phần Cài đặt!');
+      toast.error('Vui lòng cấu hình Google Apps Script URL trong phần Cài đặt!');
       setShowSettings(true);
       return;
     }
@@ -631,9 +736,9 @@ export default function Admin() {
     setIsSaving(true);
     try {
       await api.saveQuestionsToBank(questionsToSave);
-      alert(`Đã lưu ${questionsToSave.length} câu hỏi vào kho trên Google Sheets thành công!`);
+      toast.success(`Đã lưu ${questionsToSave.length} câu hỏi vào kho trên Google Sheets thành công!`);
     } catch (error: any) {
-      alert('Lỗi: ' + error.message);
+      toast.error('Lỗi: ' + error.message);
     } finally {
       setIsSaving(false);
     }
@@ -641,7 +746,7 @@ export default function Admin() {
 
   const handleLoadFromBank = async () => {
     if (!gasUrl) {
-      alert('Vui lòng cấu hình Google Apps Script URL trong phần Cài đặt!');
+      toast.error('Vui lòng cấu hình Google Apps Script URL trong phần Cài đặt!');
       setShowSettings(true);
       return;
     }
@@ -650,14 +755,14 @@ export default function Admin() {
     try {
       const bankQuestions = await api.getQuestionsFromBank();
       if (bankQuestions.length === 0) {
-        alert('Kho câu hỏi hiện đang trống!');
+        toast.error('Kho câu hỏi hiện đang trống!');
         return;
       }
       setQuestions(prev => [...prev, ...bankQuestions]);
       setSelectedIndices(new Set([...Array.from(selectedIndices), ...bankQuestions.map((_, i) => questions.length + i)]));
-      alert(`Đã tải ${bankQuestions.length} câu hỏi từ kho!`);
+      toast.success(`Đã tải ${bankQuestions.length} câu hỏi từ kho!`);
     } catch (error: any) {
-      alert('Lỗi: ' + error.message);
+      toast.error('Lỗi: ' + error.message);
     } finally {
       setIsGenerating(false);
     }
@@ -665,12 +770,12 @@ export default function Admin() {
 
   const handleSaveQuiz = async () => {
     if (!quizTitle) {
-      alert('Vui lòng nhập tên bộ đề!');
+      toast.error('Vui lòng nhập tên bộ đề!');
       return;
     }
     const questionsToSave = questions.filter((_, idx) => selectedIndices.has(idx));
     if (questionsToSave.length === 0) {
-      alert('Vui lòng chọn ít nhất 1 câu hỏi để lưu!');
+      toast.error('Vui lòng chọn ít nhất 1 câu hỏi để lưu!');
       return;
     }
     setIsSaving(true);
@@ -698,7 +803,7 @@ export default function Admin() {
         }
       }
 
-      alert(`Đã ${editingQuizId ? 'cập nhật' : 'lưu'} bộ đề "${quizTitle}" với ${questionsToSave.length} câu hỏi!`);
+      toast.success(`Đã ${editingQuizId ? 'cập nhật' : 'lưu'} bộ đề "${quizTitle}" với ${questionsToSave.length} câu hỏi!`);
       localStorage.removeItem('quiz_draft');
       setHasDraft(false);
       setQuizTitle('');
@@ -708,7 +813,7 @@ export default function Admin() {
       setEditingQuizId(null);
       setActiveTab('quizzes');
     } catch (error: any) {
-      alert(error.message);
+      toast.error(error.message);
     } finally {
       setIsSaving(false);
     }
@@ -717,6 +822,7 @@ export default function Admin() {
   const [sessionStartTime, setSessionStartTime] = useState<string>('');
   const [sessionEndTime, setSessionEndTime] = useState<string>('');
   const [sessionName, setSessionName] = useState<string>('');
+  const [hideAnswersUntilEnd, setHideAnswersUntilEnd] = useState<boolean>(false);
   const [showEditTimesModal, setShowEditTimesModal] = useState(false);
 
   const [showStartSessionModal, setShowStartSessionModal] = useState(false);
@@ -745,13 +851,14 @@ export default function Admin() {
         selectedClassForSession,
         start,
         end,
-        sessionName
+        sessionName,
+        hideAnswersUntilEnd
       );
-      alert(`Đã tạo phiên thi! Mã PIN của bạn là: ${sessionId}`);
+      toast.success(`Đã tạo phiên thi! Mã PIN của bạn là: ${sessionId}`);
       setShowStartSessionModal(false);
       setActiveTab('sessions');
     } catch (error: any) {
-      alert(error.message);
+      toast.error(error.message);
     }
   };
 
@@ -768,11 +875,11 @@ export default function Admin() {
       }
 
       await api.updateSessionDetails(selectedSession.id!, start, end, status, sessionName);
-      alert('Đã cập nhật thông tin phiên thi!');
+      toast.success('Đã cập nhật thông tin phiên thi!');
       setShowEditTimesModal(false);
       loadSessions();
     } catch (error: any) {
-      alert(error.message);
+      toast.error(error.message);
     }
   };
 
@@ -783,7 +890,7 @@ export default function Admin() {
         if (selectedSession?.id === sessionId) setSelectedSession(null);
         loadSessions();
       } catch (error: any) {
-        alert(error.message);
+        toast.error(error.message);
       }
     });
   };
@@ -795,7 +902,7 @@ export default function Admin() {
         setHistorySessions(prev => prev.filter(s => s.id !== sessionId));
         setMySessions(prev => prev.filter(s => s.id !== sessionId));
       } catch (error: any) {
-        alert(error.message);
+        toast.error(error.message);
       }
     });
   };
@@ -806,7 +913,7 @@ export default function Admin() {
         await api.deleteQuiz(quizId);
         loadQuizzes();
       } catch (error: any) {
-        alert(error.message);
+        toast.error(error.message);
       }
     });
   };
@@ -822,7 +929,7 @@ export default function Admin() {
 
   const handleCreateClass = async () => {
     if (!newClassName.trim() || !newClassStudents.trim()) {
-      alert('Vui lòng nhập tên lớp và danh sách học sinh!');
+      toast.error('Vui lòng nhập tên lớp và danh sách học sinh!');
       return;
     }
 
@@ -836,7 +943,7 @@ export default function Admin() {
     }).filter(s => s !== null) as {id: string, name: string}[];
 
     if (students.length === 0) {
-      alert('Danh sách học sinh không hợp lệ. Vui lòng nhập theo định dạng: "Số_thứ_tự Họ_và_tên" trên mỗi dòng.');
+      toast.error('Danh sách học sinh không hợp lệ. Vui lòng nhập theo định dạng: "Số_thứ_tự Họ_và_tên" trên mỗi dòng.');
       return;
     }
 
@@ -846,9 +953,9 @@ export default function Admin() {
       setShowCreateClassModal(false);
       setNewClassName('');
       setNewClassStudents('');
-      alert('Đã tạo lớp thành công!');
+      toast.success('Đã tạo lớp thành công!');
     } catch (error: any) {
-      alert(error.message);
+      toast.error(error.message);
     }
   };
 
@@ -858,7 +965,7 @@ export default function Admin() {
         await api.deleteClass(classId);
         loadClasses();
       } catch (error: any) {
-        alert(error.message);
+        toast.error(error.message);
       }
     });
   };
@@ -1274,23 +1381,75 @@ export default function Admin() {
                                 </div>
                               )}
                               {q.type === 'true_false' && (
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                  {['A', 'B'].map((opt) => {
-                                    const isCorrect = q.correctAnswer === opt;
-                                    return (
-                                      <div key={opt} className={`p-2 rounded-lg text-sm border ${isCorrect ? 'bg-green-50 border-green-200 text-green-800 font-medium' : 'bg-gray-50 border-gray-200 text-gray-600'}`}>
-                                        <span className="font-bold mr-2">{opt}.</span>
-                                        {opt === 'A' ? 'Đúng' : 'Sai'}
-                                        {isCorrect && <CheckCircle2 size={16} className="inline ml-2 text-green-600" />}
-                                      </div>
-                                    );
-                                  })}
+                                <div className="space-y-1">
+                                  <p className="text-sm font-bold text-gray-700 mb-2">Các phát biểu (Đúng/Sai):</p>
+                                  {q.matchingPairs?.map(pair => (
+                                    <div key={pair.id} className="p-2 bg-gray-50 border border-gray-200 rounded-lg text-sm flex gap-2">
+                                      <span className="flex-1 text-gray-800">{pair.left}</span>
+                                      <span className="text-gray-400">-</span>
+                                      <span className={`font-medium ${pair.right === 'Đúng' ? 'text-green-600' : 'text-rose-600'}`}>{pair.right}</span>
+                                    </div>
+                                  ))}
+                                  {!q.matchingPairs?.length && <p className="text-xs text-gray-500">Câu hỏi Đúng/Sai cũ (chỉ 1 đáp án)</p>}
                                 </div>
                               )}
-                              {(q.type === 'short_answer' || q.type === 'fill_blank') && (
+                              {q.type === 'short_answer' && (
                                 <div className="p-3 bg-green-50 border border-green-200 rounded-lg text-green-800 text-sm font-medium">
                                   <span className="font-bold mr-2">Đáp án:</span>
                                   {q.correctAnswer}
+                                </div>
+                              )}
+                              {q.type === 'true_false' && (
+                                <div className="space-y-1">
+                                  {q.trueFalseItems?.length ? (
+                                    <>
+                                      <p className="text-sm font-bold text-gray-700 mb-2">Các phát biểu Đúng/Sai:</p>
+                                      {q.trueFalseItems.map((item, idx) => (
+                                        <div key={item.id} className="p-2 bg-gray-50 border border-gray-200 rounded-lg text-sm flex justify-between gap-2">
+                                          <span className="flex-1 text-gray-800">{idx + 1}. {item.text}</span>
+                                          <span className={`font-bold ${item.isTrue ? 'text-green-600' : 'text-rose-600'}`}>{item.isTrue ? 'Đúng' : 'Sai'}</span>
+                                        </div>
+                                      ))}
+                                    </>
+                                  ) : q.matchingPairs?.length ? (
+                                    // legacy
+                                    <>
+                                      <p className="text-sm font-bold text-gray-700 mb-2">Các phát biểu Đúng/Sai (Legacy):</p>
+                                      {q.matchingPairs.map((pair, idx) => (
+                                        <div key={pair.id} className="p-2 bg-gray-50 border border-gray-200 rounded-lg text-sm flex justify-between gap-2">
+                                          <span className="flex-1 text-gray-800">{idx + 1}. {pair.left}</span>
+                                          <span className={`font-bold ${pair.right === 'Đúng' ? 'text-green-600' : 'text-rose-600'}`}>{pair.right}</span>
+                                        </div>
+                                      ))}
+                                    </>
+                                  ) : (
+                                    <div className="p-3 bg-green-50 border border-green-200 rounded-lg text-green-800 text-sm font-medium">
+                                      <span className="font-bold mr-2">Đáp án:</span>
+                                      {q.correctAnswer === 'A' ? 'Đúng' : 'Sai'}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                              {q.type === 'fill_blank' && (
+                                <div className="space-y-1">
+                                  <p className="text-sm font-bold text-gray-700 mb-2">Các chỗ trống:</p>
+                                  {q.fillBlankItems?.length ? q.fillBlankItems.map((item, idx) => (
+                                    <div key={item.id} className="p-2 bg-gray-50 border border-gray-200 rounded-lg text-sm flex gap-2">
+                                      <span className="font-bold text-gray-500">Chỗ trống {idx + 1}:</span>
+                                      <span className="flex-1 font-medium text-green-700">{item.acceptedAnswers?.join(' hoặc ')}</span>
+                                    </div>
+                                  )) : q.matchingPairs?.map((pair, idx) => (
+                                    <div key={pair.id} className="p-2 bg-gray-50 border border-gray-200 rounded-lg text-sm flex gap-2">
+                                      <span className="font-bold text-gray-500">Chỗ trống {idx + 1}:</span>
+                                      <span className="flex-1 font-medium text-green-700">{pair.right}</span>
+                                    </div>
+                                  ))}
+                                  {!q.fillBlankItems?.length && !q.matchingPairs?.length && (
+                                    <div className="p-3 bg-green-50 border border-green-200 rounded-lg text-green-800 text-sm font-medium mt-2">
+                                      <span className="font-bold mr-2">Đáp án:</span>
+                                      {q.correctAnswer}
+                                    </div>
+                                  )}
                                 </div>
                               )}
                               {q.type === 'matching' && (
@@ -1308,25 +1467,40 @@ export default function Admin() {
                             </div>
                             
                             {/* Media Upload Buttons */}
-                            <div className="mt-4 pt-3 border-t border-gray-100 flex gap-2">
-                              <label className="cursor-pointer text-xs font-medium text-gray-600 hover:text-purple-600 flex items-center gap-1 bg-gray-50 hover:bg-purple-50 px-2 py-1 rounded transition-colors">
-                                <ImageIcon size={14} /> Thêm ảnh
-                                <input type="file" accept="image/*" className="hidden" onChange={(e) => {
-                                  if (e.target.files?.[0]) handleMediaUpload(e.target.files[0], idx, 'image');
-                                }} />
-                              </label>
-                              <label className="cursor-pointer text-xs font-medium text-gray-600 hover:text-indigo-600 flex items-center gap-1 bg-gray-50 hover:bg-indigo-50 px-2 py-1 rounded transition-colors">
-                                <Music size={14} /> Thêm âm thanh
-                                <input type="file" accept="audio/*" className="hidden" onChange={(e) => {
-                                  if (e.target.files?.[0]) handleMediaUpload(e.target.files[0], idx, 'audio');
-                                }} />
-                              </label>
-                              <label className="cursor-pointer text-xs font-medium text-gray-600 hover:text-pink-600 flex items-center gap-1 bg-gray-50 hover:bg-pink-50 px-2 py-1 rounded transition-colors">
-                                <Video size={14} /> Thêm video
-                                <input type="file" accept="video/*" className="hidden" onChange={(e) => {
-                                  if (e.target.files?.[0]) handleMediaUpload(e.target.files[0], idx, 'video');
-                                }} />
-                              </label>
+                            <div className="mt-4 pt-3 border-t border-gray-100 flex flex-wrap gap-2">
+                              <div className="flex bg-gray-50 rounded-lg overflow-hidden border border-gray-200">
+                                <label className="cursor-pointer text-xs font-medium text-gray-600 hover:text-purple-600 hover:bg-purple-50 px-3 py-1.5 transition-colors border-r border-gray-200 flex items-center gap-1">
+                                  <ImageIcon size={14} /> Tải ảnh
+                                  <input type="file" accept="image/*" className="hidden" onChange={(e) => {
+                                    if (e.target.files?.[0]) handleMediaUpload(e.target.files[0], idx, 'image');
+                                  }} />
+                                </label>
+                                <button onClick={() => handleMediaUrlPaste(idx, 'image')} className="text-xs font-medium text-gray-600 hover:text-purple-600 hover:bg-purple-50 px-3 py-1.5 transition-colors">
+                                  Dán link
+                                </button>
+                              </div>
+                              <div className="flex bg-gray-50 rounded-lg overflow-hidden border border-gray-200">
+                                <label className="cursor-pointer text-xs font-medium text-gray-600 hover:text-indigo-600 hover:bg-indigo-50 px-3 py-1.5 transition-colors border-r border-gray-200 flex items-center gap-1">
+                                  <Music size={14} /> Tải âm thanh
+                                  <input type="file" accept="audio/*" className="hidden" onChange={(e) => {
+                                    if (e.target.files?.[0]) handleMediaUpload(e.target.files[0], idx, 'audio');
+                                  }} />
+                                </label>
+                                <button onClick={() => handleMediaUrlPaste(idx, 'audio')} className="text-xs font-medium text-gray-600 hover:text-indigo-600 hover:bg-indigo-50 px-3 py-1.5 transition-colors">
+                                  Dán link
+                                </button>
+                              </div>
+                              <div className="flex bg-gray-50 rounded-lg overflow-hidden border border-gray-200">
+                                <label className="cursor-pointer text-xs font-medium text-gray-600 hover:text-pink-600 hover:bg-pink-50 px-3 py-1.5 transition-colors border-r border-gray-200 flex items-center gap-1">
+                                  <Video size={14} /> Tải video
+                                  <input type="file" accept="video/*" className="hidden" onChange={(e) => {
+                                    if (e.target.files?.[0]) handleMediaUpload(e.target.files[0], idx, 'video');
+                                  }} />
+                                </label>
+                                <button onClick={() => handleMediaUrlPaste(idx, 'video')} className="text-xs font-medium text-gray-600 hover:text-pink-600 hover:bg-pink-50 px-3 py-1.5 transition-colors">
+                                  Dán link
+                                </button>
+                              </div>
                             </div>
                           </div>
                         </div>
@@ -1349,7 +1523,7 @@ export default function Admin() {
               <button
                 onClick={async () => {
                   if (!gasUrl) {
-                    alert('Vui lòng cấu hình Google Apps Script URL (nút Cài đặt góc trên phải) trước!');
+                    toast.error('Vui lòng cấu hình Google Apps Script URL (nút Cài đặt góc trên phải) trước!');
                     setShowSettings(true);
                     return;
                   }
@@ -1360,13 +1534,13 @@ export default function Admin() {
                     if (data && data.length > 0) {
                       // Save these questions as a new quiz in Firebase so it can be played
                       await api.saveQuiz('Bộ đề từ Google Sheets', 'Tổng hợp', data, 15);
-                      alert(`Đã tải và tạo bộ đề mới với ${data.length} câu hỏi từ Google Sheets!`);
+                      toast.success(`Đã tải và tạo bộ đề mới với ${data.length} câu hỏi từ Google Sheets!`);
                       loadQuizzes();
                     } else {
-                      alert('Không tìm thấy câu hỏi nào trong Google Sheets.');
+                      toast.error('Không tìm thấy câu hỏi nào trong Google Sheets.');
                     }
                   } catch (e: any) {
-                    alert('Lỗi tải từ Google Sheets: ' + e.message);
+                    toast.error('Lỗi tải từ Google Sheets: ' + e.message);
                   } finally {
                     setIsLoadingQuizzes(false);
                   }
@@ -1410,7 +1584,7 @@ export default function Admin() {
                               const sessionId = await api.createSession(quiz.id!, quiz.title, quiz.timeLimit || 15);
                               navigate(`/paper-mode/${sessionId}`);
                             } catch (error: any) {
-                              alert(error.message);
+                              toast.error(error.message);
                             }
                           }}
                           className="flex-1 py-2 bg-indigo-100 hover:bg-indigo-200 text-indigo-800 rounded-lg font-medium flex items-center justify-center gap-2 transition-colors"
@@ -1706,7 +1880,7 @@ export default function Admin() {
                                  <span className="font-medium text-gray-500 pl-1">{idx + 1}</span>}
                               </td>
                               <td className="p-4 font-medium text-gray-900">{score.playerName}</td>
-                              <td className="p-4 font-bold text-amber-600">{score.score}</td>
+                              <td className="p-4 font-bold text-amber-600">{Number(Number(score.score).toFixed(2))}</td>
                             </tr>
                           ))
                         )}
@@ -1907,7 +2081,7 @@ export default function Admin() {
               <button 
                 onClick={() => {
                   navigator.clipboard.writeText(`${window.location.origin}/player?pin=${selectedSession.pin}`);
-                  alert('Đã sao chép đường dẫn!');
+                  toast.success('Đã sao chép đường dẫn!');
                 }}
                 className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold flex items-center justify-center gap-2 transition-colors"
               >
@@ -1951,7 +2125,7 @@ export default function Admin() {
               <button 
                 onClick={() => {
                   navigator.clipboard.writeText(`${window.location.origin}/paper-mode/${selectedSession.id}?scanner=true`);
-                  alert('Đã sao chép đường dẫn!');
+                  toast.success('Đã sao chép đường dẫn!');
                 }}
                 className="w-full py-3 bg-purple-600 hover:bg-purple-700 text-white rounded-xl font-bold flex items-center justify-center gap-2 transition-colors"
               >
@@ -1974,6 +2148,18 @@ export default function Admin() {
               </button>
             </div>
             <div className="p-6 space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Gemini API Key</label>
+                <p className="text-xs text-gray-500 mb-2">Dùng để tạo đề thi bằng AI (lấy từ Google AI Studio).</p>
+                <input 
+                  type="password" 
+                  value={geminiKey}
+                  onChange={(e) => setGeminiKey(e.target.value)}
+                  placeholder="AIzaSy..."
+                  className="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none"
+                />
+              </div>
+              <div className="pt-2 border-t border-gray-100"></div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Google Apps Script URL</label>
                 <p className="text-xs text-gray-500 mb-2">Dùng để tải ảnh/video lên Google Drive tự động.</p>
@@ -1998,8 +2184,9 @@ export default function Admin() {
               <button 
                 onClick={() => {
                   localStorage.setItem('GAS_URL', gasUrl);
+                  localStorage.setItem('GEMINI_API_KEY', geminiKey);
                   setShowSettings(false);
-                  alert('Đã lưu cài đặt!');
+                  toast.success('Đã lưu cài đặt!');
                 }}
                 className="px-6 py-2 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-xl shadow-md transition-colors"
               >
@@ -2168,7 +2355,7 @@ export default function Admin() {
                     <div>
                       <textarea 
                         value={manualQuestion.question}
-                        onChange={(e) => setManualQuestion({...manualQuestion, question: e.target.value})}
+                        onChange={handleQuestionChange}
                         placeholder={manualQuestion.type === 'fill_blank' ? "Nhập câu hỏi, dùng ___ để tạo chỗ trống..." : "Nhập nội dung câu hỏi..."}
                         className="w-full px-4 py-3 bg-gray-50 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:bg-white outline-none min-h-[100px] text-base resize-y transition-all"
                       />
@@ -2216,29 +2403,76 @@ export default function Admin() {
 
                     {/* True/False */}
                     {manualQuestion.type === 'true_false' && (
-                      <div className="grid grid-cols-2 gap-4">
-                        {['A', 'B'].map((opt) => {
-                          const isCorrect = manualQuestion.correctAnswer === opt;
-                          return (
-                            <button
-                              key={opt}
-                              type="button"
-                              onClick={() => setManualQuestion({...manualQuestion, correctAnswer: opt as any})}
-                              className={`relative flex flex-col items-center justify-center gap-2 p-6 rounded-xl border-2 transition-all ${isCorrect ? 'border-green-500 bg-green-50 text-green-700 shadow-sm' : 'border-gray-200 bg-white text-gray-600 hover:border-amber-300 hover:bg-amber-50'}`}
-                            >
-                              <div className={`w-12 h-12 rounded-full flex items-center justify-center font-bold text-xl ${isCorrect ? 'bg-green-500 text-white' : 'bg-gray-100'}`}>
-                                {opt}
-                              </div>
-                              <span className="font-bold text-lg">{opt === 'A' ? 'Đúng' : 'Sai'}</span>
-                              {isCorrect && <CheckCircle2 className="text-green-500 absolute top-4 right-4" size={24} />}
-                            </button>
-                          );
-                        })}
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between mb-2">
+                          <p className="text-sm font-bold text-gray-700">Các phát biểu Đúng/Sai:</p>
+                        </div>
+                        {manualQuestion.matchingPairs?.map((pair, idx) => (
+                          <div key={pair.id} className="flex flex-col sm:flex-row items-start sm:items-center gap-3 p-3 bg-gray-50 rounded-xl border border-gray-200 group hover:border-amber-300 transition-colors">
+                            <div className="flex-1 flex items-center gap-3 w-full">
+                              <span className="text-gray-400 font-bold w-6 text-center">{idx + 1}.</span>
+                              <input 
+                                type="text" 
+                                value={pair.left}
+                                onChange={(e) => {
+                                  const newPairs = [...(manualQuestion.matchingPairs || [])];
+                                  newPairs[idx].left = e.target.value;
+                                  setManualQuestion({...manualQuestion, matchingPairs: newPairs});
+                                }}
+                                placeholder="Nhập phát biểu..."
+                                className="flex-1 px-3 py-2 bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-amber-500 outline-none text-sm transition-all"
+                              />
+                            </div>
+                            <div className="flex items-center gap-2 self-end sm:self-auto">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const newPairs = [...(manualQuestion.matchingPairs || [])];
+                                  newPairs[idx].right = 'Đúng';
+                                  setManualQuestion({...manualQuestion, matchingPairs: newPairs});
+                                }}
+                                className={`px-3 py-1.5 rounded-lg text-sm font-bold transition-colors ${pair.right === 'Đúng' ? 'bg-green-500 text-white' : 'bg-gray-200 text-gray-500 hover:bg-gray-300'}`}
+                              >
+                                Đúng
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const newPairs = [...(manualQuestion.matchingPairs || [])];
+                                  newPairs[idx].right = 'Sai';
+                                  setManualQuestion({...manualQuestion, matchingPairs: newPairs});
+                                }}
+                                className={`px-3 py-1.5 rounded-lg text-sm font-bold transition-colors ${pair.right === 'Sai' ? 'bg-rose-500 text-white' : 'bg-gray-200 text-gray-500 hover:bg-gray-300'}`}
+                              >
+                                Sai
+                              </button>
+                              <button 
+                                onClick={() => {
+                                  const newPairs = manualQuestion.matchingPairs?.filter((_, i) => i !== idx);
+                                  setManualQuestion({...manualQuestion, matchingPairs: newPairs});
+                                }}
+                                className="p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors ml-1"
+                                title="Xóa phát biểu này"
+                              >
+                                <Trash2 size={18} />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                        <button 
+                          onClick={() => {
+                            const newPairs = [...(manualQuestion.matchingPairs || []), { id: Date.now().toString(), left: '', right: 'Đúng' }];
+                            setManualQuestion({...manualQuestion, matchingPairs: newPairs});
+                          }}
+                          className="w-full py-3 border-2 border-dashed border-amber-300 text-amber-600 font-bold rounded-xl hover:bg-amber-50 transition-colors flex items-center justify-center gap-2"
+                        >
+                          <Plus size={20} /> Thêm phát biểu
+                        </button>
                       </div>
                     )}
 
                     {/* Short Answer / Fill Blank */}
-                    {(manualQuestion.type === 'short_answer' || manualQuestion.type === 'fill_blank') && (
+                    {manualQuestion.type === 'short_answer' && (
                       <div className="bg-green-50/50 p-5 rounded-xl border border-green-100">
                         <label className="block text-sm font-bold text-green-800 mb-2">Đáp án chính xác</label>
                         <input 
@@ -2251,6 +2485,49 @@ export default function Admin() {
                         <p className="text-sm text-green-700 mt-2 flex items-center gap-1.5">
                           <CheckCircle2 size={16}/> Học sinh cần nhập chính xác cụm từ này (không phân biệt hoa thường).
                         </p>
+                      </div>
+                    )}
+                    {manualQuestion.type === 'fill_blank' && (
+                      <div className="space-y-3">
+                        <p className="text-sm font-bold text-gray-700">Các chỗ trống cần điền:</p>
+                        <p className="text-xs text-gray-500 mb-3">Sử dụng định dạng như [1], [2] trong câu dẫn nếu có nhiều chỗ trống. Bạn có thể nhập nhiều đáp án được chấp nhận, cách nhau bởi dấu phẩy (vd: Hà Nội, ha noi).</p>
+                        {(manualQuestion.fillBlankItems || []).map((item, idx) => (
+                          <div key={item.id} className="flex items-center gap-3 p-3 bg-gray-50 rounded-xl border border-gray-200 group hover:border-amber-300 transition-colors">
+                            <div className="font-bold text-gray-500 w-24 shrink-0 text-right">Chỗ trống {idx + 1}:</div>
+                            <div className="flex-1">
+                              <input 
+                                type="text" 
+                                value={item.acceptedAnswers?.join(', ') || ''}
+                                onChange={(e) => {
+                                  const newItems = [...(manualQuestion.fillBlankItems || [])];
+                                  newItems[idx].acceptedAnswers = e.target.value.split(',').map(s => s.trim()).filter(s => s);
+                                  setManualQuestion({...manualQuestion, fillBlankItems: newItems});
+                                }}
+                                placeholder="Nhập các đáp án hợp lệ, cách nhau bởi dấu phẩy..."
+                                className="w-full px-3 py-2 bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-amber-500 outline-none text-sm transition-all"
+                              />
+                            </div>
+                            <button 
+                              onClick={() => {
+                                const newItems = manualQuestion.fillBlankItems?.filter((_, i) => i !== idx);
+                                setManualQuestion({...manualQuestion, fillBlankItems: newItems});
+                              }}
+                              className="p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors opacity-0 group-hover:opacity-100"
+                              title="Xóa chỗ trống này"
+                            >
+                              <Trash2 size={18} />
+                            </button>
+                          </div>
+                        ))}
+                        <button 
+                          onClick={() => {
+                            const newItems = [...(manualQuestion.fillBlankItems || []), { id: Date.now().toString(), blankId: `Chỗ trống ${(manualQuestion.fillBlankItems?.length || 0) + 1}`, acceptedAnswers: [] }];
+                            setManualQuestion({...manualQuestion, fillBlankItems: newItems});
+                          }}
+                          className="w-full py-3 border-2 border-dashed border-amber-300 text-amber-600 font-bold rounded-xl hover:bg-amber-50 transition-colors flex items-center justify-center gap-2"
+                        >
+                          <Plus size={20} /> Thêm chỗ trống
+                        </button>
                       </div>
                     )}
 
@@ -2445,6 +2722,18 @@ export default function Admin() {
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-amber-500 outline-none text-sm"
                   />
                 </div>
+              </div>
+              <div className="flex items-center gap-2 mt-4">
+                <input
+                  type="checkbox"
+                  id="hideAnswersCheckbox"
+                  checked={hideAnswersUntilEnd}
+                  onChange={(e) => setHideAnswersUntilEnd(e.target.checked)}
+                  className="w-4 h-4 text-amber-600 rounded border-gray-300 focus:ring-amber-500"
+                />
+                <label htmlFor="hideAnswersCheckbox" className="text-sm text-gray-700 font-medium">
+                  Chỉ hiển thị đáp án đúng sau khi kết thúc phiên thi
+                </label>
               </div>
             </div>
             <div className="p-4 border-t border-gray-100 bg-gray-50 flex justify-end gap-3">

@@ -7,6 +7,7 @@ import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { useState, useEffect, createContext, useContext } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { auth } from './services/firebase';
+import { Toaster } from 'react-hot-toast';
 import Home from './pages/Home';
 import Admin from './pages/Admin';
 import Player from './pages/Player';
@@ -34,11 +35,13 @@ export default function App() {
       setUser(user);
       setLoading(false);
     });
+
     return () => unsubscribe();
   }, []);
 
   return (
     <AuthContext.Provider value={{ user, loading }}>
+      <Toaster position="top-center" />
       <BrowserRouter>
         <Routes>
           <Route path="/" element={<Home />} />

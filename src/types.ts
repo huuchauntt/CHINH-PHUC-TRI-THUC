@@ -19,6 +19,18 @@ export interface MatchingPair {
   right: string;
 }
 
+export interface TrueFalseItem {
+  id: string;
+  text: string;
+  isTrue: boolean;
+}
+
+export interface FillBlankItem {
+  id: string;
+  blankId: string; // e.g., "Chỗ trống 1"
+  acceptedAnswers: string[];
+}
+
 export interface Question {
   id?: number | string;
   type?: QuestionType;
@@ -30,6 +42,8 @@ export interface Question {
   optionD?: string;
   correctAnswer?: string;
   matchingPairs?: MatchingPair[];
+  trueFalseItems?: TrueFalseItem[];
+  fillBlankItems?: FillBlankItem[];
   topic?: string;
   imageUrl?: string;
   audioUrl?: string;
@@ -76,5 +90,6 @@ export interface Session {
   masterPhoneId?: string;
   questionHistory?: Record<number, Record<string, string>>;
   totalScores?: Record<string, number>;
+  hideAnswersUntilEnd?: boolean;
 }
 

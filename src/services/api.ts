@@ -170,7 +170,7 @@ export const api = {
   },
 
   // --- Sessions ---
-  async createSession(quizId: string, quizTitle: string, timeLimit: number = 15, classId?: string, startTime?: Date, endTime?: Date, sessionName?: string): Promise<string> {
+  async createSession(quizId: string, quizTitle: string, timeLimit: number = 15, classId?: string, startTime?: Date, endTime?: Date, sessionName?: string, hideAnswersUntilEnd?: boolean): Promise<string> {
     const teacherId = auth.currentUser?.uid;
     if (!teacherId) throw new Error("Chưa đăng nhập");
     
@@ -188,6 +188,7 @@ export const api = {
         classId: classId || null,
         startTime: startTime || null,
         endTime: endTime || null,
+        hideAnswersUntilEnd: hideAnswersUntilEnd || false,
         createdAt: serverTimestamp()
       });
       return docRef.id;

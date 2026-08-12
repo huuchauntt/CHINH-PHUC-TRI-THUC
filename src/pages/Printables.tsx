@@ -1,10 +1,12 @@
-import { QRCodeSVG } from 'qrcode.react';
+import aruco from 'js-aruco2';
 import { ArrowLeft, Printer } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { useMemo } from 'react';
 
 export default function Printables() {
   const navigate = useNavigate();
   const studentCount = 60; // Generate 60 cards
+  const dict = useMemo(() => new aruco.AR.Dictionary('ARUCO'), []);
 
   const handlePrint = () => {
     window.print();
@@ -17,7 +19,7 @@ export default function Printables() {
           <button onClick={() => navigate('/admin')} className="p-2 hover:bg-gray-100 rounded-full">
             <ArrowLeft size={24} />
           </button>
-          <h1 className="text-xl font-bold text-gray-900">Thẻ QR cho học sinh (Paper Mode)</h1>
+          <h1 className="text-xl font-bold text-gray-900">Thẻ quét (ArUco) cho học sinh (Paper Mode)</h1>
         </div>
         <button 
           onClick={handlePrint}
@@ -57,15 +59,11 @@ export default function Printables() {
                     <div className="absolute top-2 left-2 text-3xl font-black">{id}</div>
                     <div className="absolute bottom-2 right-2 text-3xl font-black rotate-180">{id}</div>
                     
-                    {/* Simplified QR Code */}
-                    <div className="w-[80%] h-[80%] flex items-center justify-center">
-                      <QRCodeSVG 
-                        value={`S${id}`} 
-                        className="w-full h-full"
-                        level="L"
-                        includeMargin={false}
-                      />
-                    </div>
+                    {/* ArUco Marker */}
+                    <div 
+                      className="w-[80%] h-[80%] flex items-center justify-center [&>svg]:w-full [&>svg]:h-full"
+                      dangerouslySetInnerHTML={{ __html: dict.generateSVG(id) }}
+                    />
                   </div>
                 </div>
               );
