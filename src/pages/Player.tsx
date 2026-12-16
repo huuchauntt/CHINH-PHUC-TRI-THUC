@@ -255,6 +255,16 @@ export default function Player() {
     };
   }, [gameState, currentQuestionIdx, questions]);
 
+  // Preload next question image
+  useEffect(() => {
+    const nextQ = questions[currentQuestionIdx + 1];
+    if (nextQ?.imageUrl) {
+      const img = new Image();
+      img.referrerPolicy = 'no-referrer';
+      img.src = getDirectMediaUrl(nextQ.imageUrl, 'image');
+    }
+  }, [currentQuestionIdx, questions]);
+
   // Timer logic
   useEffect(() => {
     if (gameState === 'playing' && !isAnswerChecked && timeLeft > 0) {

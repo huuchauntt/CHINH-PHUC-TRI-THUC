@@ -49,7 +49,7 @@ import {
   sortActivePlayersBestFirst,
   isAnswerCorrect,
 } from '../lib/arenaEngine';
-import { getDirectMediaUrl } from '../lib/utils';
+import { getDirectMediaUrl, getYouTubeEmbedUrl } from '../lib/utils';
 import { useAuth } from '../App';
 
 export default function ArenaManager() {
@@ -138,6 +138,16 @@ export default function ArenaManager() {
   const sortedActive = sortActivePlayersBestFirst(activePlayers);
 
   const activeAnsweredCount = activePlayers.filter((p) => Boolean(arena.answers?.[p.id])).length;
+
+  // Preload next question image
+  useEffect(() => {
+    const nextQ = questions[arena.currentQuestionIdx + 1];
+    if (nextQ?.imageUrl) {
+      const img = new Image();
+      img.referrerPolicy = 'no-referrer';
+      img.src = getDirectMediaUrl(nextQ.imageUrl, 'image');
+    }
+  }, [arena.currentQuestionIdx, questions]);
 
   // Countdown timer synced to questionStartedAt
   useEffect(() => {
@@ -820,11 +830,43 @@ export default function ArenaManager() {
 
                   {currentQ.imageUrl && (
                     <img
-                      src={getDirectMediaUrl(currentQ.imageUrl)}
+                      src={getDirectMediaUrl(currentQ.imageUrl, 'image')}
                       alt="Question media"
+                      referrerPolicy="no-referrer"
                       className="max-h-64 rounded-xl object-contain mx-auto border border-slate-800"
                     />
                   )}
+
+                  {currentQ.audioUrl && (
+                    <div className="bg-slate-800/70 border border-slate-700 rounded-xl p-3">
+                      <audio
+                        controls
+                        className="w-full"
+                        src={getDirectMediaUrl(currentQ.audioUrl, 'audio')}
+                      />
+                    </div>
+                  )}
+
+                  {currentQ.videoUrl && (() => {
+                    const ytEmbed = getYouTubeEmbedUrl(currentQ.videoUrl);
+                    return ytEmbed ? (
+                      <div className="aspect-video w-full max-w-xl mx-auto rounded-xl overflow-hidden border border-slate-800">
+                        <iframe
+                          src={ytEmbed}
+                          title="Question video"
+                          className="w-full h-full"
+                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                          allowFullScreen
+                        />
+                      </div>
+                    ) : (
+                      <video
+                        controls
+                        className="max-h-72 w-full rounded-xl bg-black border border-slate-800 mx-auto"
+                        src={getDirectMediaUrl(currentQ.videoUrl, 'video')}
+                      />
+                    );
+                  })()}
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {(['A', 'B', 'C', 'D'] as const).map((opt) => {

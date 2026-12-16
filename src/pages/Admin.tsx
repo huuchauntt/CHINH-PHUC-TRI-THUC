@@ -10,7 +10,7 @@ import { Question, Quiz, Session, PlayerScore, Class } from '../types';
 import { useAuth } from '../App';
 import * as XLSX from 'xlsx';
 import { QRCodeSVG } from 'qrcode.react';
-import { getDirectMediaUrl } from '../lib/utils';
+import { getDirectMediaUrl, compressImageFile } from '../lib/utils';
 import { DEFAULT_ARENA_CONFIG, createInitialArenaState } from '../lib/arenaEngine';
 import { logOut } from '../services/firebase';
 import GasGuideModal from '../components/GasGuideModal';
@@ -475,12 +475,16 @@ export default function Admin() {
   };
 
   const uploadMedia = async (file: File): Promise<string> => {
+    const processedFile = file.type.startsWith('image/')
+      ? await compressImageFile(file)
+      : file;
+
     try {
       const timestamp = new Date().getTime();
-      const uniqueFilename = `${timestamp}_${file.name.replace(/[^a-zA-Z0-9.]/g, '_')}`;
+      const uniqueFilename = `${timestamp}_${processedFile.name.replace(/[^a-zA-Z0-9.]/g, '_')}`;
       const storageRef = ref(storage, `media/${uniqueFilename}`);
       
-      const snapshot = await uploadBytes(storageRef, file);
+      const snapshot = await uploadBytes(storageRef, processedFile);
       const downloadURL = await getDownloadURL(snapshot.ref);
       return downloadURL;
     } catch (firebaseError: any) {
@@ -489,7 +493,7 @@ export default function Admin() {
       // Fallback to GAS if configured
       if (gasUrl) {
         console.log("Falling back to Google Apps Script upload...");
-        return await uploadMediaToGAS(file);
+        return await uploadMediaToGAS(processedFile);
       } else {
         toast.error("Lỗi tải lên: Firebase Storage chưa được kích hoạt và chưa có liên kết Google Apps Script. Vui lòng xem hướng dẫn Cài đặt hệ thống (nút ⚙️ góc phải trên).");
         throw firebaseError;
@@ -556,6 +560,25 @@ export default function Admin() {
     } catch (error: any) {
       if (error.message !== 'GAS URL not configured' && !error.message?.includes('unauthorized')) {
         toast.error('Lỗi: ' + error.message);
+      }
+    }
+  };
+
+  const handleManualImagePaste = (e: React.ClipboardEvent) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) {
+          e.preventDefault();
+          toast.loading('Đang nén và tải ảnh từ clipboard...', { id: 'paste-img' });
+          handleManualMediaUpload(file, 'image').finally(() => {
+            toast.dismiss('paste-img');
+          });
+          break;
+        }
       }
     }
   };
@@ -2311,9 +2334,13 @@ export default function Admin() {
                           type="text" 
                           value={manualQuestion.imageUrl || ''}
                           onChange={(e) => setManualQuestion({...manualQuestion, imageUrl: e.target.value})}
-                          placeholder="Hoặc dán URL ảnh..."
+                          onPaste={handleManualImagePaste}
+                          placeholder="Dán URL hoặc bấm Ctrl+V dán ảnh chụp màn hình..."
                           className="w-full px-3 py-2 bg-gray-50 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:bg-white outline-none text-sm transition-all"
                         />
+                        <p className="text-[11px] text-gray-400 mt-1">
+                          Tự động nén ảnh trước khi lưu • Hỗ trợ Ctrl+V dán ảnh trực tiếp
+                        </p>
                         {manualQuestion.imageUrl && (
                           <div className="mt-2 relative rounded-lg overflow-hidden border border-gray-200 bg-gray-100">
                             <img src={getDirectMediaUrl(manualQuestion.imageUrl, 'image')} alt="Preview" className="w-full h-24 object-contain" referrerPolicy="no-referrer" />
