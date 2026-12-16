@@ -1,7 +1,7 @@
 import toast from 'react-hot-toast';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { BellRing, GraduationCap, Users, LogIn, LogOut, BookOpen } from 'lucide-react';
+import { BellRing, GraduationCap, Users, LogIn, LogOut, BookOpen, Trophy } from 'lucide-react';
 import { signInWithGoogle, logOut } from '../services/firebase';
 import { useAuth } from '../App';
 import { api } from '../services/api';
@@ -83,6 +83,14 @@ export default function Home() {
           >
             <Users size={24} className="group-hover:scale-110 transition-transform" />
             Vào thi ngay (Học sinh)
+          </button>
+
+          <button 
+            onClick={() => navigate('/arena-player')}
+            className="w-full group relative flex items-center justify-center gap-3 py-3.5 bg-gradient-to-r from-slate-900 to-indigo-950 hover:from-slate-800 hover:to-indigo-900 text-amber-300 border border-amber-500/30 rounded-2xl font-bold text-base shadow-md transition-all hover:-translate-y-0.5"
+          >
+            <Trophy size={22} className="text-amber-400 group-hover:scale-110 transition-transform" />
+            Đấu Trường Tri Thức (Sinh tồn)
           </button>
 
           <button 

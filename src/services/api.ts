@@ -1,6 +1,6 @@
-import { collection, doc, setDoc, getDocs, getDoc, query, where, orderBy, serverTimestamp, addDoc, onSnapshot, deleteDoc } from 'firebase/firestore';
+import { collection, doc, setDoc, updateDoc, getDocs, getDoc, query, where, orderBy, serverTimestamp, addDoc, onSnapshot, deleteDoc } from 'firebase/firestore';
 import { db, auth } from './firebase';
-import { PlayerScore, Question, Quiz, Session, Class } from '../types';
+import { PlayerScore, Question, Quiz, Session, Class, ArenaConfig, ArenaState, ArenaPlayer, ArenaAnswerSubmission, ArenaPowerUp } from '../types';
 
 export enum OperationType {
   CREATE = 'create',
@@ -386,6 +386,128 @@ export const api = {
           timestamp: serverTimestamp()
         });
       });
+      await Promise.all(promises);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+      throw error;
+    }
+  },
+
+
+  // --- Arena Mode (Đấu Trường Tri Thức) ---
+  async createArenaSession(
+    quizId: string,
+    quizTitle: string,
+    arenaConfig: ArenaConfig,
+    arenaState: ArenaState,
+    classId?: string,
+    sessionName?: string
+  ): Promise<string> {
+    const teacherId = auth.currentUser?.uid;
+    if (!teacherId) throw new Error("Chưa đăng nhập");
+
+    const pin = Math.floor(100000 + Math.random() * 900000).toString();
+    const path = 'sessions';
+    try {
+      const docRef = await addDoc(collection(db, path), {
+        name: sessionName || `Đấu Trường: ${quizTitle}`,
+        pin,
+        quizId,
+        quizTitle,
+        teacherId,
+        status: 'waiting',
+        mode: 'arena',
+        timeLimit: arenaConfig.timeLimit,
+        classId: classId || null,
+        arenaConfig,
+        arenaState,
+        createdAt: serverTimestamp()
+      });
+      return docRef.id;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+      throw error;
+    }
+  },
+
+  async updateArenaSession(
+    sessionId: string,
+    updates: {
+      status?: 'waiting' | 'active' | 'finished';
+      arenaConfig?: ArenaConfig;
+      arenaState?: ArenaState;
+    }
+  ): Promise<void> {
+    const path = `sessions/${sessionId}`;
+    try {
+      await setDoc(doc(db, 'sessions', sessionId), updates, { merge: true });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+      throw error;
+    }
+  },
+
+  async joinArenaPlayer(sessionId: string, player: ArenaPlayer): Promise<void> {
+    const path = `sessions/${sessionId}`;
+    try {
+      await updateDoc(doc(db, 'sessions', sessionId), {
+        [`arenaState.players.${player.id}`]: player
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+      throw error;
+    }
+  },
+
+  async submitArenaAnswer(
+    sessionId: string,
+    playerId: string,
+    submission: ArenaAnswerSubmission,
+    activePowerUp?: ArenaPowerUp
+  ): Promise<void> {
+    const path = `sessions/${sessionId}`;
+    try {
+      const payload: Record<string, any> = {
+        [`arenaState.answers.${playerId}`]: submission
+      };
+      if (activePowerUp !== undefined) {
+        payload[`arenaState.players.${playerId}.activePowerUp`] = activePowerUp;
+      }
+      await updateDoc(doc(db, 'sessions', sessionId), payload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+      throw error;
+    }
+  },
+
+  async activateArenaPowerUp(
+    sessionId: string,
+    playerId: string,
+    powerUp: ArenaPowerUp
+  ): Promise<void> {
+    const path = `sessions/${sessionId}`;
+    try {
+      await updateDoc(doc(db, 'sessions', sessionId), {
+        [`arenaState.players.${playerId}.activePowerUp`]: powerUp
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+      throw error;
+    }
+  },
+
+  async saveArenaFinalScores(sessionId: string, players: Record<string, ArenaPlayer>): Promise<void> {
+    const path = `sessions/${sessionId}/scores`;
+    try {
+      const promises = Object.values(players).map((p) =>
+        addDoc(collection(db, path), {
+          sessionId,
+          playerName: p.name,
+          deviceId: `arena_${p.id}`,
+          score: p.score,
+          timestamp: serverTimestamp()
+        })
+      );
       await Promise.all(promises);
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, path);
