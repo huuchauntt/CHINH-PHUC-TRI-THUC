@@ -1,16 +1,18 @@
 import toast from 'react-hot-toast';
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import Webcam from 'react-webcam';
 import aruco from 'js-aruco2';
 import { QRCodeSVG } from 'qrcode.react';
+import { MathJax } from 'better-react-mathjax';
 import { 
   ArrowLeft, Camera, CheckCircle2, XCircle, Users, ChevronRight, Save, 
   Smartphone, Monitor, Trophy, Medal, BarChart2, Play, StopCircle, 
-  QrCode, Check, Award, RefreshCw, Eye, CameraOff, Plus, UserCheck, UserX, LogIn
+  QrCode, Check, Award, RefreshCw, Eye, CameraOff, Plus, UserCheck, UserX, LogIn, RotateCcw,
+  Zap, SwitchCamera, Wifi, Radio, Copy, Volume2, VolumeX
 } from 'lucide-react';
 import { api } from '../services/api';
-import { signInWithGoogle } from '../services/firebase';
+import { signInWithGoogle, ensureAnonymousAuth } from '../services/firebase';
 import { Session, Quiz, Question, Class } from '../types';
 import { getDirectMediaUrl } from '../lib/utils';
 import { useAuth } from '../App';
@@ -28,6 +30,9 @@ export default function PaperMode() {
   const [isScanning, setIsScanning] = useState<boolean>(true);
   const [showConnectPhone, setShowConnectPhone] = useState(false);
   const [activeTab, setActiveTab] = useState<'leaderboard' | 'summary'>('leaderboard');
+  const [facingMode, setFacingMode] = useState<"environment" | "user">("environment");
+  const [torchOn, setTorchOn] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -55,10 +60,69 @@ export default function PaperMode() {
   const webcamRef = useRef<Webcam>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
+  // Background music "Bốc thăm trúng thưởng" for classroom projection
+  const bgMusicRef = useRef<HTMLAudioElement | null>(null);
+  const [isMusicMuted, setIsMusicMuted] = useState(false);
+
+  useEffect(() => {
+    // Only desktop view runs background music
+    if (!isScannerOnly) {
+      bgMusicRef.current = new Audio('/audio/boc-tham-trung-thuong.mp3');
+      bgMusicRef.current.loop = true;
+      bgMusicRef.current.volume = 0.25;
+    }
+
+    return () => {
+      bgMusicRef.current?.pause();
+    };
+  }, [isScannerOnly]);
+
+  useEffect(() => {
+    if (bgMusicRef.current) {
+      bgMusicRef.current.muted = isMusicMuted;
+    }
+  }, [isMusicMuted]);
+
+  // Background music control ("Bốc thăm trúng thưởng" loop throughout quiz, paused if question has audio)
+  useEffect(() => {
+    if (isScannerOnly || !quiz) return;
+
+    const isQuizActive = session?.status !== 'finished' && (!session?.paperModeState || session.paperModeState !== 'waiting_for_phone');
+    const currentQ = quiz.questions[currentQuestionIdx];
+    const hasMediaAudio = Boolean(currentQ?.audioUrl || currentQ?.videoUrl);
+
+    if (isQuizActive && !hasMediaAudio && !isMusicMuted) {
+      bgMusicRef.current?.play().catch(e => console.log("Autoplay blocked or waiting user interaction:", e));
+    } else {
+      bgMusicRef.current?.pause();
+      if (session?.status === 'finished' && bgMusicRef.current) {
+        bgMusicRef.current.currentTime = 0;
+      }
+    }
+  }, [isScannerOnly, quiz, session?.status, session?.paperModeState, currentQuestionIdx, isMusicMuted]);
+
+  // Handle first user interaction to resume/start background music
+  useEffect(() => {
+    if (isScannerOnly) return;
+    const handleFirstInteraction = () => {
+      if (bgMusicRef.current && bgMusicRef.current.paused && !isMusicMuted) {
+        const isQuizActive = session?.status !== 'finished' && (!session?.paperModeState || session.paperModeState !== 'waiting_for_phone');
+        const currentQ = quiz?.questions[currentQuestionIdx];
+        if (isQuizActive && !currentQ?.audioUrl && !currentQ?.videoUrl) {
+          bgMusicRef.current.play().catch(() => {});
+        }
+      }
+    };
+    window.addEventListener('click', handleFirstInteraction, { once: true });
+    return () => window.removeEventListener('click', handleFirstInteraction);
+  }, [isScannerOnly, session?.status, session?.paperModeState, quiz, currentQuestionIdx, isMusicMuted]);
+
   const [visualFeedback, setVisualFeedback] = useState<{ id: string, name: string, answer: string, timestamp: number } | null>(null);
 
+  const sessionRef = useRef(session);
   const classesRef = useRef(classes);
   const selectedClassIdRef = useRef(selectedClassId);
+  const pendingDetectionsRef = useRef<Record<string, { answer: string; count: number; lastSeen: number }>>({});
 
   const [phoneId] = useState(() => {
     let id = sessionStorage.getItem('paperModePhoneId');
@@ -70,21 +134,61 @@ export default function PaperMode() {
   });
 
   useEffect(() => {
+    sessionRef.current = session;
     classesRef.current = classes;
     selectedClassIdRef.current = selectedClassId;
-  }, [classes, selectedClassId]);
+  }, [session, classes, selectedClassId]);
+
+  useEffect(() => {
+    if (isScannerOnly) {
+      ensureAnonymousAuth().catch(err => {
+        console.warn("Anonymous auth notice:", err);
+      });
+    }
+  }, [isScannerOnly]);
 
   useEffect(() => {
     // If scanner phone joins and session exists, claim master phone & set waiting_for_phone state if not active
-    if (isScannerOnly && session && (!session.masterPhoneId || session.masterPhoneId !== phoneId)) {
-      api.updatePaperModeControl(sessionId!, { 
-        masterPhoneId: phoneId, 
-        paperModeState: session.paperModeState || 'waiting_for_phone' 
-      });
+    if (isScannerOnly && session && sessionId) {
+      if (session.masterPhoneId !== phoneId) {
+        api.updatePaperModeControl(sessionId, { 
+          masterPhoneId: phoneId, 
+          paperModeState: session.paperModeState || 'waiting_for_phone' 
+        }).catch(err => {
+          console.warn("Failed to update scanner status:", err);
+        });
+      }
     }
   }, [isScannerOnly, session?.masterPhoneId, sessionId, phoneId, session?.paperModeState]);
 
-  const isMasterPhone = isScannerOnly && (session?.masterPhoneId === phoneId || !session?.masterPhoneId);
+  const isMasterPhone = isScannerOnly; // Any device connecting via the QR code has full scanner controls
+
+  const toggleTorch = async () => {
+    try {
+      const stream = webcamRef.current?.video?.srcObject as MediaStream;
+      if (stream) {
+        const track = stream.getVideoTracks()[0];
+        const capabilities: any = track.getCapabilities ? track.getCapabilities() : {};
+        if (capabilities && capabilities.torch) {
+          const nextState = !torchOn;
+          await track.applyConstraints({
+            advanced: [{ torch: nextState } as any]
+          });
+          setTorchOn(nextState);
+          toast.success(nextState ? 'Đã bật đèn flash' : 'Đã tắt đèn flash');
+        } else {
+          toast('Camera này không hỗ trợ bật đèn flash từ trình duyệt');
+        }
+      }
+    } catch (e: any) {
+      console.warn("Torch toggle error", e);
+      toast('Không thể bật đèn flash');
+    }
+  };
+
+  const toggleCameraFacing = () => {
+    setFacingMode(prev => prev === 'environment' ? 'user' : 'environment');
+  };
 
   useEffect(() => {
     if (visualFeedback) {
@@ -211,8 +315,16 @@ export default function PaperMode() {
   const processFrame = useCallback(() => {
     if (!isScanning) return;
 
+    // Only process frames when session is active and question is accepting answers
+    if (sessionRef.current?.status === 'finished') return;
+    if (sessionRef.current?.paperModeState !== 'question_active') {
+      requestAnimationFrame(processFrame);
+      return;
+    }
+
     frameCountRef.current++;
-    if (frameCountRef.current % 3 !== 0) {
+    // Process every 2nd frame for smooth detection without CPU stutter
+    if (frameCountRef.current % 2 !== 0) {
       requestAnimationFrame(processFrame);
       return;
     }
@@ -235,18 +347,61 @@ export default function PaperMode() {
         const markers = detector.detect(imageData);
 
         if (markers && markers.length > 0) {
-          markers.forEach(marker => {
+          // Identify valid students in the active class
+          const selectedClass = classesRef.current.find(c => c.id === selectedClassIdRef.current);
+          const studentList = selectedClass?.students || Array.from({ length: 60 }, (_, i) => ({ id: String(i + 1), name: `Học sinh ${i + 1}` }));
+          const validStudentMap = new Map<string, string>();
+          studentList.forEach(s => validStudentMap.set(String(s.id), s.name));
+
+          const now = performance.now();
+
+          markers.forEach((marker: any) => {
             const studentId = String(marker.id);
-            
-            // In js-aruco2, corners[0] is the top-left of the marker, corners[1] is top-right.
-            // So the vector from center to (corners[0]+corners[1])/2 is pointing UP relative to the marker.
+
+            // 1. Strict Student ID whitelist check (must exist in current class / 1..60)
+            if (!validStudentMap.has(studentId)) {
+              return;
+            }
+
+            // 2. Strict Hamming distance check:
+            // Genuine printed cards match the ArUco code exactly (distance === 0).
+            // Ambient noise / random background textures almost always produce distance >= 1.
+            if (typeof marker.hammingDistance === 'number' && marker.hammingDistance > 0) {
+              return;
+            }
+
+            // 3. Geometric quality & dimensions check:
+            const corners = marker.corners;
+            if (!corners || corners.length !== 4) return;
+
+            const d01 = Math.hypot(corners[0].x - corners[1].x, corners[0].y - corners[1].y);
+            const d12 = Math.hypot(corners[1].x - corners[2].x, corners[1].y - corners[2].y);
+            const d23 = Math.hypot(corners[2].x - corners[3].x, corners[2].y - corners[3].y);
+            const d30 = Math.hypot(corners[3].x - corners[0].x, corners[3].y - corners[0].y);
+
+            const minSide = Math.min(d01, d12, d23, d30);
+            const maxSide = Math.max(d01, d12, d23, d30);
+            const perimeter = d01 + d12 + d23 + d30;
+
+            // Reject tiny noise specs (< 22px side or < 90px perimeter)
+            if (minSide < 22 || perimeter < 90) {
+              return;
+            }
+
+            // Reject distorted non-square shapes (paper cards are square; aspect ratio should not exceed 2.2)
+            if (maxSide / (minSide || 1) > 2.2) {
+              return;
+            }
+
+            // Orientation calculation (A, B, C, D)
+            // In js-aruco2, corners[0] is top-left, corners[1] is top-right.
             const center = {
-              x: (marker.corners[0].x + marker.corners[1].x + marker.corners[2].x + marker.corners[3].x) / 4,
-              y: (marker.corners[0].y + marker.corners[1].y + marker.corners[2].y + marker.corners[3].y) / 4
+              x: (corners[0].x + corners[1].x + corners[2].x + corners[3].x) / 4,
+              y: (corners[0].y + corners[1].y + corners[2].y + corners[3].y) / 4
             };
             const topEdge = {
-              x: (marker.corners[0].x + marker.corners[1].x) / 2,
-              y: (marker.corners[0].y + marker.corners[1].y) / 2
+              x: (corners[0].x + corners[1].x) / 2,
+              y: (corners[0].y + corners[1].y) / 2
             };
             
             const dx = topEdge.x - center.x;
@@ -259,25 +414,41 @@ export default function PaperMode() {
             else if (angle >= 45 && angle < 135) answer = 'C'; // Top edge pointing down (+Y)
             else answer = 'D'; // Top edge pointing left (-X)
 
+            // 4. Multi-frame temporal confirmation:
+            // Require the card to be seen with the SAME answer across at least 2 consecutive processed frames within 600ms
+            const pending = pendingDetectionsRef.current[studentId];
+            if (!pending || pending.answer !== answer || (now - pending.lastSeen) > 600) {
+              pendingDetectionsRef.current[studentId] = {
+                answer,
+                count: 1,
+                lastSeen: now
+              };
+              return; // Wait for confirmation on subsequent frame
+            } else {
+              pending.count++;
+              pending.lastSeen = now;
+              if (pending.count < 2) {
+                return;
+              }
+            }
+
             setScannedAnswers(prev => {
               if (prev[studentId] !== answer) {
                 const audio = new Audio('https://assets.mixkit.co/active_storage/sfx/2019/2019-preview.mp3');
                 audio.volume = 0.25;
                 audio.play().catch(() => {});
+                try {
+                  if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+                    navigator.vibrate(40);
+                  }
+                } catch (e) {}
                 
                 const newAnswers = { ...prev, [studentId]: answer };
                 if (sessionId) {
                   api.updateSessionPaperModeState(sessionId, currentQuestionIdx, newAnswers).catch(console.error);
                 }
 
-                let studentName = `Học sinh ${studentId}`;
-                if (selectedClassIdRef.current) {
-                  const selectedClass = classesRef.current.find(c => c.id === selectedClassIdRef.current);
-                  const s = selectedClass?.students.find(s => s.id === studentId);
-                  if (s) {
-                    studentName = s.name;
-                  }
-                }
+                const studentName = validStudentMap.get(studentId) || `Học sinh ${studentId}`;
 
                 setVisualFeedback({
                   id: studentId,
@@ -310,6 +481,7 @@ export default function PaperMode() {
   const handleStartSession = async () => {
     if (!sessionId) return;
     try {
+      pendingDetectionsRef.current = {};
       await api.updatePaperModeControl(sessionId, { 
         paperModeState: 'question_active',
         currentQuestionIdx: 0,
@@ -317,7 +489,7 @@ export default function PaperMode() {
       });
     } catch (error: any) {
       console.error("Failed to start session", error);
-      toast.error("Lỗi: Không thể bắt đầu. Vui lòng đảm bảo bạn đã đăng nhập tài khoản giáo viên trên điện thoại, hoặc cập nhật Firestore Rules (quyền truy cập database) để cho phép điện thoại cập nhật trạng thái trò chơi.");
+      toast.error("Lỗi khi bắt đầu: " + (error?.message || 'Không thể bắt đầu trò chơi'));
     }
   };
 
@@ -330,12 +502,61 @@ export default function PaperMode() {
     }
   };
 
+  const handleResetCurrentScans = async () => {
+    if (!sessionId) return;
+    try {
+      setScannedAnswers({});
+      pendingDetectionsRef.current = {};
+      await api.updateSessionPaperModeState(sessionId, currentQuestionIdx, {});
+      toast.success('Đã xoá kết quả quét câu này để quét lại');
+    } catch (error: any) {
+      toast.error('Lỗi: ' + error.message);
+    }
+  };
+
+  const handleRestartSession = async () => {
+    if (!sessionId) return;
+    if (!window.confirm('Bạn có chắc chắn muốn làm lại bài thi từ đầu? Kết quả quét của phiên này sẽ được đặt lại.')) return;
+    try {
+      setQuestionHistory({});
+      setTotalScores({});
+      setScannedAnswers({});
+      setCurrentQuestionIdx(0);
+      pendingDetectionsRef.current = {};
+      await api.updatePaperModeControl(sessionId, {
+        status: 'waiting',
+        paperModeState: 'waiting_for_phone',
+        currentQuestionIdx: 0,
+        scannedAnswers: {},
+        totalScores: {},
+        questionHistory: {}
+      });
+      toast.success('Đã đặt lại phiên thi');
+    } catch (error: any) {
+      toast.error('Lỗi: ' + error.message);
+    }
+  };
+
   const handleNextQuestion = async () => {
     if (!quiz || !sessionId) return;
-    const currentQ = quiz.questions[currentQuestionIdx];
     
-    // Save history
-    const newHistory = { ...questionHistory, [currentQuestionIdx]: scannedAnswers };
+    // Clear pending detections for the new question
+    pendingDetectionsRef.current = {};
+
+    // Get valid student IDs set
+    const selectedClass = classes.find(c => c.id === selectedClassId);
+    const validStudents = selectedClass?.students || Array.from({ length: 60 }, (_, i) => ({ id: String(i + 1), name: `Học sinh ${i + 1}` }));
+    const validIdsSet = new Set(validStudents.map(s => s.id));
+
+    // Save only valid student answers to history
+    const validCurrentScans: Record<string, string> = {};
+    Object.entries(scannedAnswers).forEach(([sId, ans]) => {
+      if (validIdsSet.has(sId)) {
+        validCurrentScans[sId] = ans;
+      }
+    });
+
+    const newHistory = { ...questionHistory, [currentQuestionIdx]: validCurrentScans };
     setQuestionHistory(newHistory);
     
     // Calculate & accumulate scores for all questions up to now securely from history
@@ -345,6 +566,7 @@ export default function PaperMode() {
       const q = quiz.questions[qIdx];
       if (!q) return;
       Object.entries(ansMap).forEach(([studentId, answer]) => {
+        if (!validIdsSet.has(studentId)) return;
         if (newScores[studentId] === undefined) {
           newScores[studentId] = 0;
         }
@@ -401,6 +623,53 @@ export default function PaperMode() {
     }
   }, [session?.status]);
 
+  const selectedClass = classes.find(c => c.id === selectedClassId);
+  const currentStudentsList = useMemo(() => {
+    return selectedClass?.students || Array.from({ length: 60 }, (_, i) => ({ id: String(i + 1), name: `Học sinh ${i + 1}` }));
+  }, [selectedClass]);
+  const totalStudents = currentStudentsList.length;
+
+  const validStudentIdsSet = useMemo(() => {
+    return new Set(currentStudentsList.map(s => s.id));
+  }, [currentStudentsList]);
+
+  // Only count scanned answers from valid students in this class
+  const validScannedEntries = useMemo(() => {
+    return Object.entries(scannedAnswers).filter(([sId]) => validStudentIdsSet.has(sId));
+  }, [scannedAnswers, validStudentIdsSet]);
+
+  const scannedCount = validScannedEntries.length;
+
+  // Answer stats for current question (only valid students)
+  const answerCounts = useMemo(() => {
+    const counts = { A: 0, B: 0, C: 0, D: 0 };
+    validScannedEntries.forEach(([, ans]) => {
+      if (ans in counts) {
+        counts[ans as keyof typeof counts]++;
+      }
+    });
+    return counts;
+  }, [validScannedEntries]);
+
+  // Calculate final ranking list when session finished
+  const leaderboard = useMemo(() => {
+    return currentStudentsList.map(st => {
+      const score = totalScores[st.id] || 0;
+      let correctCount = 0;
+      Object.entries(questionHistory).forEach(([qIdx, ansMap]) => {
+        const q = quiz?.questions?.[Number(qIdx)];
+        if (q && ansMap[st.id] === q.correctAnswer) {
+          correctCount++;
+        }
+      });
+      return {
+        ...st,
+        score,
+        correctCount
+      };
+    }).sort((a, b) => b.score - a.score || b.correctCount - a.correctCount || Number(a.id) - Number(b.id));
+  }, [currentStudentsList, totalScores, questionHistory, quiz?.questions]);
+
   if (!session || !quiz) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center bg-slate-900 text-white gap-3">
@@ -411,67 +680,11 @@ export default function PaperMode() {
   }
 
   const currentQ = quiz.questions[currentQuestionIdx];
-  const selectedClass = classes.find(c => c.id === selectedClassId);
-  const totalStudents = selectedClass?.students.length || 60;
-  const scannedCount = Object.keys(scannedAnswers).length;
-
-  // Answer stats for current question
-  const answerCounts = { A: 0, B: 0, C: 0, D: 0 };
-  Object.values(scannedAnswers).forEach(ans => {
-    if (ans in answerCounts) {
-      answerCounts[ans as keyof typeof answerCounts]++;
-    }
-  });
-
-  // Calculate final ranking list when session finished
-  const currentStudentsList = selectedClass?.students || Array.from({ length: 60 }, (_, i) => ({ id: String(i + 1), name: `Học sinh ${i + 1}` }));
-  
-  const leaderboard = currentStudentsList.map(st => {
-    const score = totalScores[st.id] || 0;
-    let correctCount = 0;
-    Object.entries(questionHistory).forEach(([qIdx, ansMap]) => {
-      const q = quiz.questions[Number(qIdx)];
-      if (q && ansMap[st.id] === q.correctAnswer) {
-        correctCount++;
-      }
-    });
-    return {
-      ...st,
-      score,
-      correctCount
-    };
-  }).sort((a, b) => b.score - a.score || b.correctCount - a.correctCount || Number(a.id) - Number(b.id));
 
   // =========================================
   // RENDER PHONE SCANNER VIEW (isScannerOnly)
   // =========================================
   if (isScannerOnly) {
-    if (!loading && !user) {
-      return (
-        <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center p-6 text-center select-none">
-           <div className="w-20 h-20 bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded-3xl flex items-center justify-center mb-6 shadow-inner">
-             <Smartphone size={40} />
-           </div>
-           <h2 className="text-2xl font-black text-slate-100 mb-4">Xác thực điều khiển</h2>
-           <p className="text-sm text-slate-400 mb-8 max-w-sm leading-relaxed font-medium">
-             Để có thể bấm các nút điều khiển, bạn cần đăng nhập <strong className="text-amber-400">cùng một tài khoản Google</strong> mà bạn đang mở trên máy tính.
-           </p>
-           <button 
-             onClick={async () => {
-               try {
-                 await signInWithGoogle();
-               } catch (e: any) {
-                 toast.error('Đăng nhập thất bại: ' + e.message);
-               }
-             }}
-             className="w-full max-w-sm py-4 bg-white hover:bg-slate-200 text-slate-900 rounded-2xl font-black text-sm flex items-center justify-center gap-3 shadow-xl active:scale-95 transition-all"
-           >
-             <LogIn size={20} /> ĐĂNG NHẬP BẰNG GOOGLE
-           </button>
-        </div>
-      );
-    }
-
     return (
       <div className="min-h-screen bg-slate-950 text-white flex flex-col justify-between select-none">
         {/* Phone Header */}
@@ -480,8 +693,9 @@ export default function PaperMode() {
             <span className="w-3 h-3 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
             <div className="truncate">
               <h1 className="font-bold text-sm text-slate-100 truncate">{quiz.title}</h1>
-              <p className="text-xs text-slate-400">
-                {session.status === 'finished' ? 'Đã hoàn thành' : `Câu ${currentQuestionIdx + 1}/${quiz.questions.length}`}
+              <p className="text-[11px] text-emerald-400 font-semibold flex items-center gap-1.5 truncate">
+                <Radio size={12} className="animate-pulse shrink-0" />
+                <span>Trực tiếp • Không cần đăng nhập • {session.status === 'finished' ? 'Đã hoàn thành' : `Câu ${currentQuestionIdx + 1}/${quiz.questions.length}`}</span>
               </p>
             </div>
           </div>
@@ -507,6 +721,12 @@ export default function PaperMode() {
                 </div>
               ))}
             </div>
+            <button
+              onClick={handleRestartSession}
+              className="mt-6 px-6 py-3 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-xs rounded-xl flex items-center justify-center gap-2 shadow-lg active:scale-95 transition-all"
+            >
+              <RotateCcw size={16} /> BẮT ĐẦU LẠI BÀI THI
+            </button>
           </div>
         ) : (
           <main className="flex-1 p-3.5 flex flex-col gap-3.5 max-w-md mx-auto w-full justify-between">
@@ -519,7 +739,7 @@ export default function PaperMode() {
                     ref={webcamRef}
                     audio={false}
                     videoConstraints={{ 
-                      facingMode: "environment",
+                      facingMode,
                       width: { ideal: 1920 },
                       height: { ideal: 1080 }
                     }}
@@ -531,9 +751,12 @@ export default function PaperMode() {
                   {/* Scanned Visual Popup Toast */}
                   {visualFeedback && (
                     <div className="absolute inset-x-3 bottom-3 bg-slate-900/95 text-emerald-300 border border-emerald-500/50 px-3 py-2 rounded-xl backdrop-blur-md flex items-center justify-between text-xs font-bold animate-in fade-in slide-in-from-bottom-2 duration-150 shadow-lg">
-                      <span className="truncate">✓ #{visualFeedback.id} - {visualFeedback.name}</span>
-                      <span className="bg-emerald-500 text-slate-950 px-2 py-0.5 rounded-lg text-xs font-black">
-                        {visualFeedback.answer}
+                      <div className="flex items-center gap-1.5 truncate">
+                        <CheckCircle2 size={15} className="text-emerald-400 shrink-0" />
+                        <span className="truncate">#{visualFeedback.id} - {visualFeedback.name}</span>
+                      </div>
+                      <span className="bg-emerald-500 text-slate-950 px-2 py-0.5 rounded-lg text-xs font-black shrink-0">
+                        Đáp án {visualFeedback.answer}
                       </span>
                     </div>
                   )}
@@ -545,8 +768,33 @@ export default function PaperMode() {
                 </div>
               )}
 
-              <div className="absolute top-2 right-2 bg-slate-950/80 text-[11px] text-slate-300 px-2.5 py-1 rounded-full border border-slate-700 backdrop-blur-sm font-semibold">
-                {isScanning ? '● Camera Bật' : '○ Camera Tắt'}
+              {/* Camera Overlays */}
+              <div className="absolute top-2 left-2 flex items-center gap-1.5 z-10">
+                <button
+                  type="button"
+                  onClick={toggleTorch}
+                  className={`p-1.5 rounded-lg backdrop-blur-md border text-xs font-bold transition-colors ${
+                    torchOn 
+                      ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-md' 
+                      : 'bg-slate-900/80 text-slate-300 border-slate-700 hover:bg-slate-800'
+                  }`}
+                  title="Bật/Tắt đèn pin (Flash)"
+                >
+                  <Zap size={14} className={torchOn ? 'fill-current' : ''} />
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleCameraFacing}
+                  className="p-1.5 rounded-lg backdrop-blur-md border bg-slate-900/80 text-slate-300 border-slate-700 hover:bg-slate-800 text-xs font-bold transition-colors"
+                  title="Đổi camera trước/sau"
+                >
+                  <SwitchCamera size={14} />
+                </button>
+              </div>
+
+              <div className="absolute top-2 right-2 bg-slate-950/80 text-[11px] text-slate-300 px-2.5 py-1 rounded-full border border-slate-700 backdrop-blur-sm font-semibold flex items-center gap-1.5 z-10">
+                <span className={`w-2 h-2 rounded-full ${isScanning ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`}></span>
+                {isScanning ? 'Đang quét' : 'Tạm dừng'}
               </div>
             </div>
 
@@ -633,25 +881,33 @@ export default function PaperMode() {
                   </button>
                 </div>
 
-                {/* Row 2: KẾT THÚC QUÉT & CÂU TIẾP THEO */}
-                <div className="grid grid-cols-2 gap-2">
+                {/* Row 2: QUÉT LẠI, KẾT THÚC QUÉT, CÂU TIẾP THEO */}
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    onClick={handleResetCurrentScans}
+                    className="py-3 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-xl font-bold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition-all"
+                    title="Xoá kết quả quét câu này để quét lại"
+                  >
+                    <RotateCcw size={13} /> QUÉT LẠI
+                  </button>
+
                   <button
                     onClick={handleFinishScanning}
                     disabled={session.paperModeState === 'showing_answer'}
-                    className="py-3.5 bg-purple-600 hover:bg-purple-700 disabled:opacity-40 disabled:bg-slate-800 text-white rounded-xl font-black text-xs flex items-center justify-center gap-1.5 shadow-md active:scale-95 transition-all"
+                    className="py-3 bg-purple-600 hover:bg-purple-700 disabled:opacity-40 disabled:bg-slate-800 text-white rounded-xl font-black text-[11px] flex items-center justify-center gap-1 shadow-md active:scale-95 transition-all"
                   >
-                    <StopCircle size={16} /> KẾT THÚC QUÉT
+                    <StopCircle size={13} /> ĐÁP ÁN
                   </button>
 
                   <button
                     onClick={handleNextQuestion}
                     disabled={isSaving}
-                    className="py-3.5 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-xl font-black text-xs flex items-center justify-center gap-1.5 shadow-md active:scale-95 transition-all disabled:opacity-50"
+                    className="py-3 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-xl font-black text-[11px] flex items-center justify-center gap-1 shadow-md active:scale-95 transition-all disabled:opacity-50"
                   >
                     {currentQuestionIdx < quiz.questions.length - 1 ? (
-                      <>CÂU TIẾP THEO <ChevronRight size={16} /></>
+                      <>TIẾP <ChevronRight size={14} /></>
                     ) : (
-                      <>{isSaving ? 'LƯU...' : 'KẾT THÚC BÀI THI'} <Save size={16} /></>
+                      <>{isSaving ? '...' : 'XONG'} <Save size={13} /></>
                     )}
                   </button>
                 </div>
@@ -719,6 +975,29 @@ export default function PaperMode() {
             </button>
           </div>
 
+          {/* Music Toggle */}
+          <button
+            onClick={() => setIsMusicMuted(prev => !prev)}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all border shadow-sm active:scale-95 ${
+              isMusicMuted
+                ? 'bg-slate-800 text-slate-400 border-slate-700 hover:bg-slate-700'
+                : 'bg-amber-500/20 text-amber-300 border-amber-500/40 hover:bg-amber-500/30'
+            }`}
+            title={isMusicMuted ? "Bật nhạc nền Bốc thăm trúng thưởng" : "Tắt nhạc nền"}
+          >
+            {isMusicMuted ? (
+              <>
+                <VolumeX size={14} className="text-slate-400" />
+                <span>Tắt nhạc</span>
+              </>
+            ) : (
+              <>
+                <Volume2 size={14} className="animate-pulse text-amber-400" />
+                <span>Nhạc nền</span>
+              </>
+            )}
+          </button>
+
           <button
             onClick={() => setShowConnectPhone(true)}
             className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-slate-200 rounded-xl text-xs font-bold transition-colors"
@@ -732,17 +1011,27 @@ export default function PaperMode() {
           </div>
 
           {!isWaitingForPhone && session.status !== 'finished' && (
-            <button
-              onClick={handleNextQuestion}
-              disabled={isSaving}
-              className="flex items-center gap-1.5 px-4 py-1.5 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-xl font-bold text-xs transition-colors shadow-sm disabled:opacity-50"
-            >
-              {currentQuestionIdx < quiz.questions.length - 1 ? (
-                <>Câu tiếp <ChevronRight size={14} /></>
-              ) : (
-                <>{isSaving ? 'Đang lưu...' : 'Kết thúc'} <Save size={14} /></>
-              )}
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={handleResetCurrentScans}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-slate-300 hover:text-white rounded-xl font-bold text-xs transition-colors"
+                title="Xoá lượt quét câu này để quét lại"
+              >
+                <RotateCcw size={13} /> Quét lại
+              </button>
+
+              <button
+                onClick={handleNextQuestion}
+                disabled={isSaving}
+                className="flex items-center gap-1.5 px-4 py-1.5 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-xl font-bold text-xs transition-colors shadow-sm disabled:opacity-50"
+              >
+                {currentQuestionIdx < quiz.questions.length - 1 ? (
+                  <>Câu tiếp <ChevronRight size={14} /></>
+                ) : (
+                  <>{isSaving ? 'Đang lưu...' : 'Kết thúc'} <Save size={14} /></>
+                )}
+              </button>
+            </div>
           )}
         </div>
       </header>
@@ -763,24 +1052,34 @@ export default function PaperMode() {
                 </div>
               </div>
 
-              {/* Navigation Tabs */}
-              <div className="flex bg-slate-900 p-1 rounded-2xl border border-slate-700">
+              <div className="flex items-center gap-3">
                 <button
-                  onClick={() => setActiveTab('leaderboard')}
-                  className={`px-5 py-2 rounded-xl text-sm font-bold transition-all flex items-center gap-2 ${
-                    activeTab === 'leaderboard' ? 'bg-amber-500 text-slate-950 shadow-sm' : 'text-slate-400 hover:text-slate-100'
-                  }`}
+                  onClick={handleRestartSession}
+                  className="px-4 py-2 bg-slate-700 hover:bg-slate-600 text-slate-200 hover:text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border border-slate-600 shadow-sm"
+                  title="Đặt lại bài thi để học sinh làm lại"
                 >
-                  <Trophy size={16} /> Bảng xếp hạng
+                  <RotateCcw size={14} /> Làm lại bài thi
                 </button>
-                <button
-                  onClick={() => setActiveTab('summary')}
-                  className={`px-5 py-2 rounded-xl text-sm font-bold transition-all flex items-center gap-2 ${
-                    activeTab === 'summary' ? 'bg-amber-500 text-slate-950 shadow-sm' : 'text-slate-400 hover:text-slate-100'
-                  }`}
-                >
-                  <BarChart2 size={16} /> Thống kê từng câu
-                </button>
+
+                {/* Navigation Tabs */}
+                <div className="flex bg-slate-900 p-1 rounded-2xl border border-slate-700">
+                  <button
+                    onClick={() => setActiveTab('leaderboard')}
+                    className={`px-5 py-2 rounded-xl text-sm font-bold transition-all flex items-center gap-2 ${
+                      activeTab === 'leaderboard' ? 'bg-amber-500 text-slate-950 shadow-sm' : 'text-slate-400 hover:text-slate-100'
+                    }`}
+                  >
+                    <Trophy size={16} /> Bảng xếp hạng
+                  </button>
+                  <button
+                    onClick={() => setActiveTab('summary')}
+                    className={`px-5 py-2 rounded-xl text-sm font-bold transition-all flex items-center gap-2 ${
+                      activeTab === 'summary' ? 'bg-amber-500 text-slate-950 shadow-sm' : 'text-slate-400 hover:text-slate-100'
+                    }`}
+                  >
+                    <BarChart2 size={16} /> Thống kê từng câu
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -878,11 +1177,14 @@ export default function PaperMode() {
                   const qAns = questionHistory[idx] || {};
                   const counts = { A: 0, B: 0, C: 0, D: 0 };
                   let correctCount = 0;
-                  Object.values(qAns).forEach(ans => {
-                    if (ans in counts) counts[ans as keyof typeof counts]++;
-                    if (ans === q.correctAnswer) correctCount++;
+                  let totalAns = 0;
+                  Object.entries(qAns).forEach(([sId, ans]) => {
+                    if (validStudentIdsSet.has(sId)) {
+                      if (ans in counts) counts[ans as keyof typeof counts]++;
+                      if (ans === q.correctAnswer) correctCount++;
+                      totalAns++;
+                    }
                   });
-                  const totalAns = Object.keys(qAns).length;
                   const correctPct = totalAns > 0 ? Math.round((correctCount / totalAns) * 100) : 0;
 
                   return (
@@ -995,7 +1297,7 @@ export default function PaperMode() {
 
                 {/* Question Text (Fits nicely without scrolling) */}
                 <h2 className="text-2xl lg:text-3xl font-extrabold text-slate-100 leading-snug line-clamp-3">
-                  {currentQ.question}
+                  <MathJax>{currentQ.question}</MathJax>
                 </h2>
               </div>
 
@@ -1011,12 +1313,24 @@ export default function PaperMode() {
                     />
                   )}
                   {currentQ.audioUrl && (
-                    <audio controls className="w-full max-w-md">
+                    <audio 
+                      controls 
+                      className="w-full max-w-md"
+                      onPlay={() => {
+                        bgMusicRef.current?.pause();
+                      }}
+                    >
                       <source src={getDirectMediaUrl(currentQ.audioUrl, 'audio')} />
                     </audio>
                   )}
                   {currentQ.videoUrl && (
-                    <video controls className="max-h-full max-w-full object-contain rounded-2xl shadow-md">
+                    <video 
+                      controls 
+                      className="max-h-full max-w-full object-contain rounded-2xl shadow-md"
+                      onPlay={() => {
+                        bgMusicRef.current?.pause();
+                      }}
+                    >
                       <source src={getDirectMediaUrl(currentQ.videoUrl, 'video')} />
                     </video>
                   )}
@@ -1024,7 +1338,7 @@ export default function PaperMode() {
               )}
 
               {/* Answer Choices Grid (2x2) */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 lg:gap-4 mt-auto shrink-0 pt-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 lg:gap-5 mt-auto shrink-0 pt-2">
                 {(!currentQ.type || currentQ.type === 'multiple_choice') && (['A', 'B', 'C', 'D'] as const).map((opt) => {
                   const isCorrect = currentQ.correctAnswer === opt;
                   const showHighlight = session.paperModeState === 'showing_answer' && isCorrect;
@@ -1032,50 +1346,91 @@ export default function PaperMode() {
                   const count = answerCounts[opt];
                   const pct = scannedCount > 0 ? Math.round((count / scannedCount) * 100) : 0;
 
+                  const OPT_STYLES: Record<string, { badge: string; border: string; glow: string; bar: string }> = {
+                    A: {
+                      badge: 'bg-gradient-to-br from-rose-500 to-red-600 text-white shadow-md shadow-rose-500/30',
+                      border: 'border-rose-500/40 hover:border-rose-400 bg-slate-900/95',
+                      glow: 'ring-rose-500/20',
+                      bar: 'bg-rose-500',
+                    },
+                    B: {
+                      badge: 'bg-gradient-to-br from-blue-500 to-indigo-600 text-white shadow-md shadow-blue-500/30',
+                      border: 'border-blue-500/40 hover:border-blue-400 bg-slate-900/95',
+                      glow: 'ring-blue-500/20',
+                      bar: 'bg-blue-500',
+                    },
+                    C: {
+                      badge: 'bg-gradient-to-br from-amber-500 to-orange-500 text-white shadow-md shadow-amber-500/30',
+                      border: 'border-amber-500/40 hover:border-amber-400 bg-slate-900/95',
+                      glow: 'ring-amber-500/20',
+                      bar: 'bg-amber-500',
+                    },
+                    D: {
+                      badge: 'bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-md shadow-emerald-500/30',
+                      border: 'border-emerald-500/40 hover:border-emerald-400 bg-slate-900/95',
+                      glow: 'ring-emerald-500/20',
+                      bar: 'bg-emerald-500',
+                    },
+                  };
+
+                  const optStyle = OPT_STYLES[opt] || OPT_STYLES.A;
+
                   return (
                     <div 
                       key={opt} 
-                      className={`p-4 lg:p-5 rounded-2xl border-2 transition-all flex flex-col justify-between shadow-xs ${
+                      className={`p-4 lg:p-5 xl:p-6 rounded-2xl md:rounded-3xl border-2 transition-all flex flex-col justify-between shadow-md ${
                         showHighlight 
-                          ? 'border-emerald-500 bg-emerald-950/80 ring-4 ring-emerald-500/30' 
+                          ? 'border-emerald-400 bg-emerald-950/90 ring-4 ring-emerald-500/40 scale-[1.01]' 
                           : session.paperModeState === 'showing_answer' 
-                            ? 'border-slate-700 bg-slate-900/60 opacity-60' 
-                            : 'border-slate-700 bg-slate-900/90'
+                            ? 'border-slate-800 bg-slate-900/50 opacity-50' 
+                            : optStyle.border
                       }`}
                     >
                       <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-3">
-                          <span className={`w-10 h-10 lg:w-11 lg:h-11 rounded-xl font-black text-xl flex items-center justify-center shrink-0 border ${
-                            showHighlight ? 'bg-emerald-500 border-emerald-400 text-slate-950 shadow-sm' : 'bg-slate-800 border-slate-700 text-slate-200'
+                        <div className="flex items-center gap-3.5 w-full">
+                          <span className={`w-11 h-11 lg:w-13 lg:h-13 rounded-xl lg:rounded-2xl font-black text-xl lg:text-2xl flex items-center justify-center shrink-0 border border-white/20 shadow-md ${
+                            showHighlight ? 'bg-emerald-400 text-slate-950 ring-2 ring-emerald-300' : optStyle.badge
                           }`}>
                             {opt}
                           </span>
-                          <span className={`text-base lg:text-lg font-bold line-clamp-2 ${showHighlight ? 'text-emerald-200' : 'text-slate-100'}`}>
-                            {optText}
-                          </span>
+                          <div className="flex flex-col items-start min-w-0 flex-1">
+                            <span className={`text-base lg:text-xl xl:text-2xl font-bold leading-snug line-clamp-2 ${showHighlight ? 'text-emerald-200' : 'text-slate-100'}`}>
+                              <MathJax>{optText}</MathJax>
+                            </span>
+                            {currentQ[`option${opt}ImageUrl` as keyof Question] && (
+                              <div className="mt-2 w-full max-h-28 rounded-xl overflow-hidden flex items-center justify-start bg-slate-950/60 p-1.5 border border-slate-700/60">
+                                <img 
+                                  src={getDirectMediaUrl(String(currentQ[`option${opt}ImageUrl` as keyof Question]), 'image')} 
+                                  alt={`Option ${opt}`} 
+                                  className="max-w-full max-h-24 object-contain rounded-lg"
+                                  referrerPolicy="no-referrer"
+                                />
+                              </div>
+                            )}
+                          </div>
                         </div>
 
                         {showHighlight && (
-                          <span className="text-xs font-black bg-emerald-500 text-slate-950 px-3 py-1 rounded-full flex items-center gap-1 shrink-0">
-                            <CheckCircle2 size={14} /> ĐÁP ÁN ĐÚNG
+                          <span className="text-xs lg:text-sm font-black bg-emerald-400 text-slate-950 px-3.5 py-1.5 rounded-full flex items-center gap-1.5 shrink-0 shadow-md animate-pulse">
+                            <CheckCircle2 size={16} /> ĐÁP ÁN ĐÚNG
                           </span>
                         )}
                       </div>
 
                       {/* Choice statistics bar when showing answer */}
                       {session.paperModeState === 'showing_answer' && (
-                        <div className="mt-4 pt-3 border-t border-slate-700/50">
+                        <div className="mt-4 pt-3 border-t border-slate-700/60">
                           <div className="flex justify-between items-end mb-2">
-                            <span className="text-sm font-bold text-slate-300">
-                              <strong className={`text-lg ${count > 0 ? 'text-white' : 'text-slate-500'}`}>{count}</strong> học sinh chọn
+                            <span className="text-sm lg:text-base font-bold text-slate-300">
+                              <strong className={`text-lg lg:text-xl font-black ${count > 0 ? 'text-white' : 'text-slate-500'}`}>{count}</strong> học sinh chọn
                             </span>
-                            <span className={`text-sm font-black ${count > 0 ? (isCorrect ? 'text-emerald-400' : 'text-slate-300') : 'text-slate-500'}`}>
+                            <span className={`text-sm lg:text-base font-black ${count > 0 ? (isCorrect ? 'text-emerald-400' : 'text-slate-300') : 'text-slate-500'}`}>
                               {pct}%
                             </span>
                           </div>
-                          <div className="w-full bg-slate-900 rounded-full h-3 overflow-hidden shadow-inner">
+                          <div className="w-full bg-slate-950 rounded-full h-3.5 overflow-hidden shadow-inner border border-slate-800">
                             <div 
-                              className={`h-full transition-all duration-1000 ${isCorrect ? 'bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.5)]' : 'bg-slate-500'}`} 
+                              className={`h-full transition-all duration-1000 ${isCorrect ? 'bg-gradient-to-r from-emerald-500 to-green-400 shadow-[0_0_12px_rgba(16,185,129,0.7)]' : optStyle.bar}`} 
                               style={{ width: `${pct}%` }}
                             ></div>
                           </div>
@@ -1212,22 +1567,87 @@ export default function PaperMode() {
 
       {/* Connect Phone QR Modal */}
       {showConnectPhone && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-slate-800 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl p-8 flex flex-col items-center text-center border border-slate-700">
-            <div className="w-16 h-16 bg-amber-500/20 text-amber-400 border border-amber-500/30 rounded-2xl flex items-center justify-center mb-4 shadow-inner">
-              <Smartphone size={36} />
+        <div className="fixed inset-0 bg-black/75 flex items-center justify-center p-4 z-50 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="bg-slate-800 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl p-6 sm:p-7 flex flex-col items-center text-center border border-slate-700 max-h-[95vh] overflow-y-auto">
+            <div className="w-14 h-14 bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded-2xl flex items-center justify-center mb-3 shadow-inner">
+              <Smartphone size={32} />
             </div>
-            <h3 className="text-2xl font-extrabold text-slate-100 mb-2">Mã QR kết nối Điện thoại</h3>
-            <p className="text-xs text-slate-300 mb-6 leading-relaxed">
-              Dùng camera điện thoại quét mã QR bên dưới để làm thiết bị quét thẻ bài tập và điều khiển phiên thi từ xa mà không cần đăng nhập.
+
+            <h3 className="text-xl sm:text-2xl font-black text-slate-100 mb-1 flex items-center gap-2">
+              Kết nối Điện thoại làm Máy quét
+            </h3>
+            
+            <p className="text-xs text-emerald-400 font-semibold mb-4 flex items-center gap-1.5">
+              <Radio size={14} className="animate-pulse" />
+              Không cần đăng nhập Google • Tự động nhận diện qua mạng
             </p>
 
-            <div className="bg-white p-5 rounded-2xl shadow-md border-4 border-amber-400/30 mb-6">
+            {/* Connection Status Banner */}
+            <div className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold mb-4 flex items-center justify-center gap-2 border transition-all ${
+              session.masterPhoneId 
+                ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300' 
+                : 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+            }`}>
+              {session.masterPhoneId ? (
+                <>
+                  <CheckCircle2 size={16} className="text-emerald-400 shrink-0" />
+                  <span>Điện thoại đã kết nối thành công! Sẵn sàng quét thẻ.</span>
+                </>
+              ) : (
+                <>
+                  <Wifi size={16} className="text-amber-400 animate-pulse shrink-0" />
+                  <span>Đang chờ điện thoại quét mã QR và kết nối...</span>
+                </>
+              )}
+            </div>
+
+            {/* QR Code Container */}
+            <div className="bg-white p-4 sm:p-5 rounded-2xl shadow-lg border-4 border-emerald-500/30 mb-4 inline-block">
               <QRCodeSVG 
-                value={`${window.location.origin}${window.location.pathname}?scanner=true`}
-                size={220}
+                value={`${window.location.origin}${window.location.pathname}?scanner=true&pin=${session.pin}`}
+                size={210}
                 level="M"
               />
+            </div>
+
+            {/* Session PIN & Copy Link Row */}
+            <div className="w-full bg-slate-900/90 rounded-2xl border border-slate-700/80 p-3.5 mb-5 space-y-2.5 text-left">
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-slate-400 font-medium">Mã PIN phiên thi:</span>
+                <span className="text-base font-black text-amber-400 tracking-wider font-mono bg-slate-800 px-2.5 py-0.5 rounded-lg border border-slate-700">
+                  {session.pin}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 pt-1 border-t border-slate-800">
+                <input
+                  type="text"
+                  readOnly
+                  value={`${window.location.origin}${window.location.pathname}?scanner=true`}
+                  className="bg-slate-950 border border-slate-700 text-slate-300 text-xs px-3 py-2 rounded-xl flex-1 font-mono truncate select-all outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const url = `${window.location.origin}${window.location.pathname}?scanner=true`;
+                    navigator.clipboard.writeText(url);
+                    setCopiedLink(true);
+                    toast.success('Đã sao chép liên kết máy quét!');
+                    setTimeout(() => setCopiedLink(false), 2000);
+                  }}
+                  className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors shrink-0"
+                >
+                  {copiedLink ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
+                  <span>{copiedLink ? 'Đã chép' : 'Sao chép'}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* How it works info */}
+            <div className="text-[11px] text-slate-400 text-left bg-slate-900/50 p-3 rounded-xl border border-slate-800/80 mb-5 space-y-1 w-full">
+              <p className="font-semibold text-slate-300 mb-1">💡 Hướng dẫn nhanh:</p>
+              <p>• Mở Camera hoặc ứng dụng quét mã (Zalo, v.v.) trên điện thoại và quét mã QR ở trên.</p>
+              <p>• Điện thoại sẽ mở ngay giao diện quét thẻ bài tập và truyền kết quả trực tiếp về máy tính.</p>
+              <p>• Cả 2 thiết bị tự động kết nối qua mạng (Wi-Fi, 4G/5G, router) mà <strong className="text-emerald-400">hoàn toàn không cần đăng nhập Google</strong>.</p>
             </div>
 
             <button 

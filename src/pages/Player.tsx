@@ -1,11 +1,13 @@
 import toast from 'react-hot-toast';
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, BellRing, CheckCircle2, XCircle, Trophy, Clock, BrainCircuit, KeyRound, Send } from 'lucide-react';
+import { MathJax } from 'better-react-mathjax';
+import { ArrowLeft, BellRing, CheckCircle2, XCircle, Trophy, Clock, BrainCircuit, KeyRound, Send, Volume2, VolumeX } from 'lucide-react';
 import { api } from '../services/api';
 import { generateQuestions } from '../services/gemini';
 import { Question, Session, Class } from '../types';
 import { getDirectMediaUrl } from '../lib/utils';
+import { MatchingQuestionView } from '../components/MatchingQuestionView';
 
 export default function Player() {
   const navigate = useNavigate();
@@ -43,6 +45,7 @@ export default function Player() {
   const [selectedLeft, setSelectedLeft] = useState<string | null>(null);
   const [shuffledRight, setShuffledRight] = useState<{letter: string, text: string}[]>([]);
 
+  const [isMusicMuted, setIsMusicMuted] = useState(false);
   const shouldHideAnswers = currentSession?.hideAnswersUntilEnd && currentSession?.status !== 'finished';
   
   useEffect(() => {
@@ -66,10 +69,10 @@ export default function Player() {
     wrongSound.current = new Audio('https://assets.mixkit.co/active_storage/sfx/2003/2003-preview.mp3');
     bellSound.current = new Audio('https://assets.mixkit.co/active_storage/sfx/2019/2019-preview.mp3');
     
-    // Fun background music
-    bgMusic.current = new Audio('https://assets.mixkit.co/music/preview/mixkit-funny-times-654.mp3');
+    // Nhạc nền "Bốc thăm trúng thưởng" lặp lại trong suốt quá trình thi
+    bgMusic.current = new Audio('/audio/boc-tham-trung-thuong.mp3');
     bgMusic.current.loop = true;
-    bgMusic.current.volume = 0.15; // Low volume
+    bgMusic.current.volume = 0.25;
 
     // Check for PIN or Preview in URL
     const searchParams = new URLSearchParams(window.location.search);
@@ -127,6 +130,14 @@ export default function Player() {
           setIsLoadingSession(false);
           return;
         }
+
+        // If this is a Paper Mode session, directly open as scanner without login!
+        if (session.paperModeState !== undefined || session.masterPhoneId !== undefined) {
+          toast.success('Đã nhận diện phiên thi Chế độ giấy (Paper Mode)! Mở máy quét ngay.');
+          navigate(`/paper-mode/${session.id}?scanner=true`);
+          setIsLoadingSession(false);
+          return;
+        }
         
         // Check start time
         if (session.startTime) {
@@ -177,10 +188,16 @@ export default function Player() {
       if (data && data.length > 0) {
         setQuestions(data);
         setSelectedAnswer(null);
-                  setComplexAnswer('[]');
-                  setIsAnswerChecked(false);
-                  setShortAnswerText('');
-                  setGameState('playing');
+        setComplexAnswer('[]');
+        setIsAnswerChecked(false);
+        setShortAnswerText('');
+        setMatchingPairs([]);
+        setSelectedLeft(null);
+        if (data[0].type === 'matching' && data[0].matchingPairs) {
+          const shuffled = [...data[0].matchingPairs.map(p => p.right)].sort(() => Math.random() - 0.5);
+          setShuffledRight(shuffled.map((text, idx) => ({ letter: String.fromCharCode(65 + idx), text })));
+        }
+        setGameState('playing');
         
         setQuestionTimeLimit(limit);
         setTimeLeft(limit);
@@ -234,16 +251,38 @@ export default function Player() {
     }
   };
 
-  // Background music control
+  // Ensure matching question options are properly initialized on question change
+  useEffect(() => {
+    if (!questions.length) return;
+    const currentQ = questions[currentQuestionIdx];
+    if (currentQ?.type === 'matching' && currentQ.matchingPairs && currentQ.matchingPairs.length > 0) {
+      setShuffledRight(prev => {
+        const rights = currentQ.matchingPairs!.map(p => p.right);
+        const hasAll = prev.length === rights.length && rights.every(r => prev.some(p => p.text === r));
+        if (hasAll) return prev;
+        const shuffled = [...rights].sort(() => Math.random() - 0.5);
+        return shuffled.map((text, idx) => ({ letter: String.fromCharCode(65 + idx), text }));
+      });
+    }
+  }, [currentQuestionIdx, questions]);
+
+  // Synchronize muted state
+  useEffect(() => {
+    if (bgMusic.current) {
+      bgMusic.current.muted = isMusicMuted;
+    }
+  }, [isMusicMuted]);
+
+  // Background music control ("Bốc thăm trúng thưởng" loop throughout quiz, paused if question has audio)
   useEffect(() => {
     if (gameState === 'playing') {
       const currentQ = questions[currentQuestionIdx];
-      const hasMedia = currentQ?.audioUrl || currentQ?.videoUrl;
+      const hasQuestionAudio = Boolean(currentQ?.audioUrl || currentQ?.videoUrl);
 
-      if (hasMedia) {
+      if (hasQuestionAudio || isMusicMuted) {
         bgMusic.current?.pause();
       } else {
-        bgMusic.current?.play().catch(e => console.log("Autoplay blocked or error:", e));
+        bgMusic.current?.play().catch(e => console.log("Autoplay blocked or waiting user interaction:", e));
       }
     } else {
       bgMusic.current?.pause();
@@ -253,7 +292,21 @@ export default function Player() {
     return () => {
       bgMusic.current?.pause();
     };
-  }, [gameState, currentQuestionIdx, questions]);
+  }, [gameState, currentQuestionIdx, questions, isMusicMuted]);
+
+  // Handle first user interaction to resume/start background music smoothly
+  useEffect(() => {
+    const handleFirstInteraction = () => {
+      if (gameState === 'playing' && bgMusic.current && bgMusic.current.paused && !isMusicMuted) {
+        const currentQ = questions[currentQuestionIdx];
+        if (!currentQ?.audioUrl && !currentQ?.videoUrl) {
+          bgMusic.current.play().catch(() => {});
+        }
+      }
+    };
+    window.addEventListener('click', handleFirstInteraction, { once: true });
+    return () => window.removeEventListener('click', handleFirstInteraction);
+  }, [gameState, currentQuestionIdx, questions, isMusicMuted]);
 
   // Timer logic
   useEffect(() => {
@@ -837,9 +890,35 @@ export default function Player() {
             <span className="font-black text-white text-sm">{currentQuestionIdx + 1}/{questions.length}</span>
           </div>
         </div>
-        <div className="flex items-center gap-2 bg-gradient-to-r from-amber-200 to-orange-200 px-4 py-2 rounded-xl shadow-sm border border-amber-300/50">
-          <Trophy size={18} className="text-orange-700 drop-shadow-sm" />
-          <span className="font-black text-orange-900 text-lg">{Math.round(score * 100) / 100}</span>
+        
+        <div className="flex items-center gap-2.5">
+          {/* Sound toggle button */}
+          <button
+            onClick={() => setIsMusicMuted(prev => !prev)}
+            className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm active:scale-95 ${
+              isMusicMuted 
+                ? 'bg-amber-200/50 text-amber-800 border-amber-300' 
+                : 'bg-gradient-to-r from-amber-400 to-orange-400 text-slate-950 border-amber-500 shadow-amber-300/40'
+            }`}
+            title={isMusicMuted ? "Bật nhạc nền Bốc thăm" : "Tắt nhạc nền"}
+          >
+            {isMusicMuted ? (
+              <>
+                <VolumeX size={16} className="text-amber-700" />
+                <span className="hidden sm:inline">Tắt nhạc</span>
+              </>
+            ) : (
+              <>
+                <Volume2 size={16} className="animate-pulse text-rose-700" />
+                <span className="hidden sm:inline">Nhạc nền</span>
+              </>
+            )}
+          </button>
+
+          <div className="flex items-center gap-2 bg-gradient-to-r from-amber-200 to-orange-200 px-4 py-2 rounded-xl shadow-sm border border-amber-300/50">
+            <Trophy size={18} className="text-orange-700 drop-shadow-sm" />
+            <span className="font-black text-orange-900 text-lg">{Math.round(score * 100) / 100}</span>
+          </div>
         </div>
       </header>
 
@@ -852,25 +931,31 @@ export default function Player() {
       </div>
 
       {/* Question Area */}
-      <main className="flex-1 flex flex-col px-2 pb-2 pt-1 max-w-4xl mx-auto w-full overflow-hidden h-full min-h-0">
-        <div className={`flex flex-col mb-2 space-y-2 min-h-0 shrink ${currentQ.imageUrl || currentQ.videoUrl ? "flex-1" : ""}`}>
-          <div className="shrink-0 bg-white rounded-xl shadow-md p-2 border border-amber-100 relative overflow-y-auto flex flex-col justify-center max-h-[15vh]">
-            <div className="absolute top-0 left-0 w-full h-1.5 bg-gradient-to-r from-rose-500 via-orange-500 to-amber-500"></div>
-            <h2 className="text-[clamp(0.9rem,2.5vh,1.25rem)] font-bold text-gray-800 text-center leading-snug flex flex-col justify-center">
-              {currentQ.question}
+      <main className="flex-1 flex flex-col px-3 sm:px-6 lg:px-8 pb-3 sm:pb-4 pt-1 sm:pt-3 max-w-5xl xl:max-w-6xl 2xl:max-w-7xl mx-auto w-full overflow-hidden h-full min-h-0">
+        <div className={`flex flex-col mb-2 sm:mb-3 md:mb-4 space-y-2 sm:space-y-3 min-h-0 shrink ${currentQ.imageUrl || currentQ.videoUrl ? "flex-1" : ""}`}>
+          <div className="shrink-0 bg-white/95 backdrop-blur-sm rounded-2xl md:rounded-3xl shadow-lg hover:shadow-xl transition-shadow p-3.5 sm:p-5 md:p-6 lg:p-7 border-2 border-amber-200/80 relative overflow-y-auto flex flex-col justify-center max-h-[22vh] sm:max-h-[28vh] md:max-h-[35vh]">
+            <div className="absolute top-0 left-0 w-full h-1.5 sm:h-2 bg-gradient-to-r from-rose-500 via-amber-500 to-emerald-500"></div>
+            <h2 className="text-base sm:text-xl md:text-2xl lg:text-3xl font-black text-slate-800 text-center leading-snug md:leading-relaxed flex flex-col justify-center tracking-tight">
+              <MathJax>{currentQ.question}</MathJax>
             </h2>
           </div>
           
           {currentQ.imageUrl && (
-            <div className="flex-1 min-h-0 w-full max-h-[35vh] rounded-xl overflow-hidden shadow-sm border-2 border-white bg-white flex justify-center relative group">
+            <div className="flex-1 min-h-0 w-full max-h-[28vh] sm:max-h-[34vh] md:max-h-[40vh] rounded-2xl overflow-hidden shadow-md border-2 border-white bg-white flex justify-center relative group">
               <div className="absolute inset-0 bg-gradient-to-t from-black/10 to-transparent opacity-0 group-hover:opacity-100 transition-opacity"></div>
               <img src={getDirectMediaUrl(currentQ.imageUrl, 'image')} alt="Question media" className="w-full h-full object-contain transition-transform duration-500 group-hover:scale-[1.02]" referrerPolicy="no-referrer" />
             </div>
           )}
           
           {currentQ.audioUrl && (
-            <div className="shrink-0 w-full bg-white p-3 sm:p-4 rounded-3xl shadow-lg border border-gray-100">
-              <audio controls className="w-full h-10 sm:h-12">
+            <div className="shrink-0 w-full bg-white p-3 sm:p-4 rounded-2xl md:rounded-3xl shadow-md border border-gray-100">
+              <audio 
+                controls 
+                className="w-full h-10 sm:h-12"
+                onPlay={() => {
+                  bgMusic.current?.pause();
+                }}
+              >
                 <source src={getDirectMediaUrl(currentQ.audioUrl, 'audio')} />
                 Trình duyệt của bạn không hỗ trợ thẻ audio.
               </audio>
@@ -878,8 +963,14 @@ export default function Player() {
           )}
           
           {currentQ.videoUrl && (
-            <div className="flex-1 min-h-0 w-full rounded-3xl overflow-hidden shadow-lg border-4 border-gray-900 flex justify-center bg-gray-900">
-              <video controls className="w-full h-full object-contain">
+            <div className="flex-1 min-h-0 w-full rounded-2xl md:rounded-3xl overflow-hidden shadow-lg border-4 border-gray-900 flex justify-center bg-gray-900">
+              <video 
+                controls 
+                className="w-full h-full object-contain"
+                onPlay={() => {
+                  bgMusic.current?.pause();
+                }}
+              >
                 <source src={getDirectMediaUrl(currentQ.videoUrl, 'video')} />
                 Trình duyệt của bạn không hỗ trợ thẻ video.
               </video>
@@ -890,33 +981,97 @@ export default function Player() {
         {/* Options */}
         {(!currentQ.type || currentQ.type === 'multiple_choice') && (
           <div className="flex-1 min-h-0 flex flex-col pb-1 overflow-y-auto">
-            <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-2 content-start">
+            <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3.5 md:gap-4 lg:gap-5 content-start">
               {(['A', 'B', 'C', 'D'] as const).map((opt) => {
                 if (!currentQ[`option${opt}` as keyof typeof currentQ]) return null;
                 const isSelected = selectedAnswer === opt;
                 const isCorrect = currentQ.correctAnswer === opt;
                 
-                let btnClass = "relative p-2 rounded-xl border-b-[3px] text-left font-bold text-[clamp(0.85rem,2vh,1rem)] transition-all duration-200 transform ";
+                const THEMES: Record<string, {
+                  baseBg: string;
+                  baseBorder: string;
+                  badge: string;
+                  selectedBg: string;
+                  selectedBorder: string;
+                  selectedBadge: string;
+                  ringColor: string;
+                }> = {
+                  A: {
+                    baseBg: 'bg-rose-50/90 hover:bg-rose-100 text-rose-950',
+                    baseBorder: 'border-rose-300 hover:border-rose-400 border-b-rose-400 hover:border-b-rose-500',
+                    badge: 'bg-gradient-to-br from-rose-500 to-red-600 text-white shadow-sm shadow-rose-500/30',
+                    selectedBg: 'bg-gradient-to-r from-rose-500 to-red-600 text-white',
+                    selectedBorder: 'border-red-700 border-b-red-900',
+                    selectedBadge: 'bg-white text-rose-600 shadow-md',
+                    ringColor: 'ring-rose-200',
+                  },
+                  B: {
+                    baseBg: 'bg-sky-50/90 hover:bg-sky-100 text-sky-950',
+                    baseBorder: 'border-sky-300 hover:border-sky-400 border-b-sky-400 hover:border-b-sky-500',
+                    badge: 'bg-gradient-to-br from-blue-500 to-indigo-600 text-white shadow-sm shadow-blue-500/30',
+                    selectedBg: 'bg-gradient-to-r from-blue-500 to-indigo-600 text-white',
+                    selectedBorder: 'border-indigo-700 border-b-indigo-900',
+                    selectedBadge: 'bg-white text-blue-600 shadow-md',
+                    ringColor: 'ring-sky-200',
+                  },
+                  C: {
+                    baseBg: 'bg-amber-50/90 hover:bg-amber-100 text-amber-950',
+                    baseBorder: 'border-amber-300 hover:border-amber-400 border-b-amber-400 hover:border-b-amber-500',
+                    badge: 'bg-gradient-to-br from-amber-500 to-orange-500 text-white shadow-sm shadow-amber-500/30',
+                    selectedBg: 'bg-gradient-to-r from-amber-500 to-orange-500 text-white',
+                    selectedBorder: 'border-orange-700 border-b-orange-900',
+                    selectedBadge: 'bg-white text-amber-600 shadow-md',
+                    ringColor: 'ring-amber-200',
+                  },
+                  D: {
+                    baseBg: 'bg-emerald-50/90 hover:bg-emerald-100 text-emerald-950',
+                    baseBorder: 'border-emerald-300 hover:border-emerald-400 border-b-emerald-400 hover:border-b-emerald-500',
+                    badge: 'bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-sm shadow-emerald-500/30',
+                    selectedBg: 'bg-gradient-to-r from-emerald-500 to-teal-600 text-white',
+                    selectedBorder: 'border-teal-700 border-b-teal-900',
+                    selectedBadge: 'bg-white text-emerald-600 shadow-md',
+                    ringColor: 'ring-emerald-200',
+                  },
+                };
+
+                const theme = THEMES[opt] || THEMES.A;
+                let btnClass = "group relative p-3 sm:p-4 md:p-5 lg:p-6 rounded-2xl md:rounded-3xl border-2 border-b-[5px] md:border-b-[6px] text-left transition-all duration-150 transform flex items-center justify-between shadow-sm ";
+                let badgeClass = "w-10 h-10 sm:w-12 sm:h-12 md:w-14 md:h-14 rounded-xl sm:rounded-2xl flex items-center justify-center mr-3 sm:mr-4 md:mr-5 font-black text-lg sm:text-xl md:text-2xl shrink-0 transition-transform group-hover:scale-105 ";
                 
                 if (!isAnswerChecked) {
-                  btnClass += isSelected 
-                    ? "bg-orange-100 border-orange-400 text-orange-800 shadow-md "
-                    : "bg-white border-orange-200 text-gray-700 hover:-translate-y-1 hover:border-orange-400 hover:shadow-lg active:translate-y-0 active:border-b-0 active:mt-1";
+                  if (isSelected) {
+                    btnClass += `${theme.selectedBg} ${theme.selectedBorder} shadow-lg ring-4 ${theme.ringColor} scale-[1.01] -translate-y-0.5 `;
+                    badgeClass += theme.selectedBadge;
+                  } else {
+                    btnClass += `${theme.baseBg} ${theme.baseBorder} hover:-translate-y-1 hover:shadow-md active:translate-y-0.5 active:border-b-2 cursor-pointer `;
+                    badgeClass += theme.badge;
+                  }
                 } else {
                   if (shouldHideAnswers) {
-                    btnClass += isSelected
-                      ? "bg-orange-100 border-orange-400 text-orange-800 shadow-md"
-                      : "bg-gray-100 border-gray-200 text-gray-400 opacity-50 scale-95";
+                    if (isSelected) {
+                      btnClass += `${theme.selectedBg} ${theme.selectedBorder} shadow-lg ring-4 ${theme.ringColor} `;
+                      badgeClass += theme.selectedBadge;
+                    } else {
+                      btnClass += "bg-gray-100/70 border-gray-200 border-b-gray-300 text-gray-400 opacity-40 scale-98 cursor-default ";
+                      badgeClass += "bg-gray-200 text-gray-500";
+                    }
                   } else {
                     if (isSelected && isCorrect) {
-                      btnClass += "bg-green-500 border-green-700 text-white shadow-lg scale-[1.02]";
+                      btnClass += "bg-gradient-to-r from-emerald-500 to-green-600 border-green-700 border-b-green-900 text-white shadow-xl ring-4 ring-green-200 scale-[1.02] ";
+                      badgeClass += "bg-white text-emerald-600";
                     } else if (isSelected && !isCorrect) {
-                      btnClass += "bg-rose-500 border-rose-700 text-white shadow-inner opacity-90";
+                      btnClass += "bg-gradient-to-r from-rose-600 to-red-700 border-red-800 border-b-red-950 text-white shadow-inner opacity-95 ";
+                      badgeClass += "bg-white text-rose-600";
+                    } else if (!isSelected && isCorrect) {
+                      btnClass += "bg-emerald-50 border-emerald-400 border-b-emerald-600 text-emerald-950 ring-2 ring-emerald-300 ";
+                      badgeClass += "bg-emerald-600 text-white";
                     } else {
-                      btnClass += "bg-gray-100 border-gray-200 text-gray-400 opacity-50 scale-95";
+                      btnClass += "bg-gray-100/70 border-gray-200 border-b-gray-300 text-gray-400 opacity-40 scale-98 cursor-default ";
+                      badgeClass += "bg-gray-200 text-gray-500";
                     }
                   }
                 }
+
                 return (
                   <button
                     key={opt}
@@ -926,35 +1081,42 @@ export default function Player() {
                     disabled={isAnswerChecked}
                     className={btnClass}
                   >
-                    <div className="flex items-center">
-                      <span className={`w-10 h-10 rounded-xl flex items-center justify-center mr-4 font-black text-xl shadow-sm ${
-                        shouldHideAnswers && isSelected ? 'bg-orange-500 text-white' :
-                        shouldHideAnswers && !isSelected ? 'bg-gray-100 text-gray-500' :
-                        isAnswerChecked && isSelected && isCorrect ? 'bg-white/20 text-white' : 
-                        isAnswerChecked && isSelected && !isCorrect ? 'bg-white/20 text-white' : 
-                        isSelected && !isAnswerChecked ? 'bg-orange-500 text-white' :
-                        'bg-gray-100 text-gray-500'
-                      }`}>
+                    <div className="flex items-center flex-1 min-w-0">
+                      <span className={badgeClass}>
                         {opt}
                       </span>
-                      <span className="flex-1 leading-tight">{String(currentQ[`option${opt}` as keyof typeof currentQ] || '')}</span>
-                      
-                      {!shouldHideAnswers && isAnswerChecked && isSelected && isCorrect && (
-                        <div className="absolute right-4 w-8 h-8 bg-white rounded-full flex items-center justify-center shadow-sm animate-bounce">
-                          <CheckCircle2 className="text-green-500" size={24} />
-                        </div>
-                      )}
-                      {!shouldHideAnswers && isAnswerChecked && isSelected && !isCorrect && (
-                        <div className="absolute right-4 w-8 h-8 bg-white rounded-full flex items-center justify-center shadow-sm">
-                          <XCircle className="text-rose-500" size={24} />
-                        </div>
-                      )}
-                      {shouldHideAnswers && isAnswerChecked && isSelected && (
-                        <div className="absolute right-4 w-8 h-8 bg-white rounded-full flex items-center justify-center shadow-sm animate-pulse">
-                          <CheckCircle2 className="text-orange-500" size={24} />
-                        </div>
-                      )}
+                      <div className="flex-1 flex flex-col items-start min-w-0 pr-4">
+                        <span className="text-base sm:text-lg md:text-xl lg:text-2xl font-bold leading-snug md:leading-normal">
+                          <MathJax>{String(currentQ[`option${opt}` as keyof typeof currentQ] || '')}</MathJax>
+                        </span>
+                        {currentQ[`option${opt}ImageUrl` as keyof typeof currentQ] && (
+                          <div className="mt-2 w-full max-h-36 rounded-xl overflow-hidden flex items-center justify-start bg-white/60 p-1.5 border border-black/10">
+                            <img 
+                              src={getDirectMediaUrl(String(currentQ[`option${opt}ImageUrl` as keyof typeof currentQ]), 'image')} 
+                              alt={`Option ${opt}`} 
+                              className="max-w-full max-h-32 object-contain rounded"
+                              referrerPolicy="no-referrer"
+                            />
+                          </div>
+                        )}
+                      </div>
                     </div>
+                    
+                    {!shouldHideAnswers && isAnswerChecked && isSelected && isCorrect && (
+                      <div className="ml-2 w-8 h-8 sm:w-10 sm:h-10 bg-white rounded-full flex items-center justify-center shadow-md shrink-0 animate-bounce">
+                        <CheckCircle2 className="text-green-500 w-6 h-6 sm:w-7 sm:h-7" />
+                      </div>
+                    )}
+                    {!shouldHideAnswers && isAnswerChecked && isSelected && !isCorrect && (
+                      <div className="ml-2 w-8 h-8 sm:w-10 sm:h-10 bg-white rounded-full flex items-center justify-center shadow-md shrink-0">
+                        <XCircle className="text-rose-500 w-6 h-6 sm:w-7 sm:h-7" />
+                      </div>
+                    )}
+                    {shouldHideAnswers && isAnswerChecked && isSelected && (
+                      <div className="ml-2 w-8 h-8 sm:w-10 sm:h-10 bg-white rounded-full flex items-center justify-center shadow-md shrink-0 animate-pulse">
+                        <CheckCircle2 className="text-orange-500 w-6 h-6 sm:w-7 sm:h-7" />
+                      </div>
+                    )}
                   </button>
                 );
               })}
@@ -969,7 +1131,7 @@ export default function Player() {
                   handleAnswer(selectedAnswer);
                 }}
                 disabled={isAnswerChecked}
-                className="w-full py-3 sm:py-4 mt-2 bg-gradient-to-r from-orange-500 to-rose-500 hover:from-orange-600 hover:to-rose-600 disabled:from-gray-300 disabled:to-gray-400 text-white rounded-2xl font-bold text-lg transition-all shadow-lg active:scale-95"
+                className="w-full py-3.5 sm:py-4 md:py-5 mt-3 sm:mt-4 bg-gradient-to-r from-orange-500 via-rose-500 to-pink-500 hover:from-orange-600 hover:to-rose-600 disabled:from-gray-300 disabled:to-gray-400 text-white rounded-2xl md:rounded-3xl font-black text-base sm:text-lg md:text-xl transition-all shadow-lg hover:shadow-xl active:scale-[0.98]"
               >
                 Gửi câu trả lời
               </button>
@@ -991,69 +1153,79 @@ export default function Player() {
 
               return (
                 <div className="flex-1 min-h-0 flex flex-col pb-1 overflow-y-auto">
-                  <div className="bg-white rounded-xl border border-gray-200 overflow-hidden shadow-sm">
+                  <div className="bg-white/95 backdrop-blur-sm rounded-2xl md:rounded-3xl border-2 border-amber-200/90 overflow-hidden shadow-lg">
                     <table className="w-full">
-                      <thead className="bg-orange-50 border-b border-gray-200">
+                      <thead className="bg-gradient-to-r from-amber-100/90 via-orange-100/80 to-amber-100/90 border-b border-amber-200">
                         <tr>
-                          <th className="px-3 py-2 text-left text-[clamp(0.8rem,1.8vh,0.9rem)] font-bold text-gray-700">Nội dung</th>
-                          <th className="px-2 py-2 text-center text-[clamp(0.8rem,1.8vh,0.9rem)] font-bold text-gray-700 w-16">Đúng</th>
-                          <th className="px-2 py-2 text-center text-[clamp(0.8rem,1.8vh,0.9rem)] font-bold text-gray-700 w-16">Sai</th>
+                          <th className="px-3.5 sm:px-5 py-3 sm:py-3.5 text-left text-xs sm:text-sm md:text-base font-black text-slate-800 uppercase tracking-wider">
+                            Ý kiến / Nội dung phát biểu
+                          </th>
+                          <th className="px-2 sm:px-3 py-3 sm:py-3.5 text-center text-xs sm:text-sm md:text-base font-black text-emerald-800 w-24 sm:w-32 uppercase tracking-wider">
+                            Đúng
+                          </th>
+                          <th className="px-2 sm:px-3 py-3 sm:py-3.5 text-center text-xs sm:text-sm md:text-base font-black text-rose-800 w-24 sm:w-32 uppercase tracking-wider">
+                            Sai
+                          </th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-gray-100">
+                      <tbody className="divide-y divide-amber-100">
                         {items.map((item, idx) => {
                           const currentAns = JSON.parse(complexAnswer || '[]').find((a: any) => a.id === item.id);
                           const isChecked = isAnswerChecked;
                           const isItemCorrect = isChecked ? currentAns?.isTrue === item.isTrue : null;
+                          const isTrueChosen = currentAns?.isTrue === true;
+                          const isFalseChosen = currentAns?.isTrue === false;
                           
                           return (
-                            <tr key={item.id} className={`${shouldHideAnswers && isChecked ? 'bg-orange-50' : !shouldHideAnswers && isChecked && isItemCorrect ? 'bg-green-50' : !shouldHideAnswers && isChecked && isItemCorrect === false ? 'bg-rose-50' : 'hover:bg-gray-50'} transition-colors`}>
-                              <td className="px-3 py-2.5 text-[clamp(0.85rem,2vh,1rem)] font-medium text-gray-800">
-                                {idx + 1}. {item.text}
+                            <tr key={item.id} className={`${shouldHideAnswers && isChecked ? 'bg-orange-50/70' : !shouldHideAnswers && isChecked && isItemCorrect ? 'bg-emerald-50/80' : !shouldHideAnswers && isChecked && isItemCorrect === false ? 'bg-rose-50/80' : 'hover:bg-amber-50/40'} transition-colors`}>
+                              <td className="px-3.5 sm:px-5 py-3 sm:py-4 text-sm sm:text-base md:text-lg lg:text-xl font-bold text-slate-800 leading-snug">
+                                <span className="inline-block w-6 text-amber-600 font-black">{idx + 1}.</span> {item.text}
                               </td>
-                              <td className="px-2 py-2.5 align-middle relative">
-                                <label className="flex items-center justify-center w-full h-full cursor-pointer">
-                                  <input
-                                    type="radio"
-                                    name={`tf-${item.id}`}
-                                    checked={currentAns?.isTrue === true}
-                                    disabled={isChecked}
-                                    onChange={() => {
-                                      if (isChecked) return;
-                                      const prev = JSON.parse(complexAnswer || '[]');
-                                      const newAns = prev.filter((a: any) => a.id !== item.id);
-                                      newAns.push({ id: item.id, isTrue: true });
-                                      setComplexAnswer(JSON.stringify(newAns));
-                                    }}
-                                    className="w-5 h-5 sm:w-6 sm:h-6 text-orange-500 bg-gray-100 border-gray-300 focus:ring-orange-500 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                                  />
-                                  
-                                </label>
+                              <td className="px-2 sm:px-3 py-3 sm:py-4 text-center align-middle">
+                                <button
+                                  type="button"
+                                  disabled={isChecked}
+                                  onClick={() => {
+                                    if (isChecked) return;
+                                    const prev = JSON.parse(complexAnswer || '[]');
+                                    const newAns = prev.filter((a: any) => a.id !== item.id);
+                                    newAns.push({ id: item.id, isTrue: true });
+                                    setComplexAnswer(JSON.stringify(newAns));
+                                  }}
+                                  className={`w-full max-w-[100px] py-2 sm:py-2.5 px-2 rounded-xl text-xs sm:text-sm md:text-base font-black border-2 transition-all cursor-pointer disabled:cursor-default ${
+                                    isTrueChosen
+                                      ? 'bg-emerald-600 border-emerald-700 text-white shadow-md ring-2 ring-emerald-300 scale-105'
+                                      : 'bg-emerald-50/80 hover:bg-emerald-100 border-emerald-300 text-emerald-800'
+                                  }`}
+                                >
+                                  ✓ Đúng
+                                </button>
                               </td>
-                              <td className="px-2 py-2.5 align-middle relative">
-                                <label className="flex items-center justify-center w-full h-full cursor-pointer">
-                                  <input
-                                    type="radio"
-                                    name={`tf-${item.id}`}
-                                    checked={currentAns?.isTrue === false}
-                                    disabled={isChecked}
-                                    onChange={() => {
-                                      if (isChecked) return;
-                                      const prev = JSON.parse(complexAnswer || '[]');
-                                      const newAns = prev.filter((a: any) => a.id !== item.id);
-                                      newAns.push({ id: item.id, isTrue: false });
-                                      setComplexAnswer(JSON.stringify(newAns));
-                                    }}
-                                    className="w-5 h-5 sm:w-6 sm:h-6 text-orange-500 bg-gray-100 border-gray-300 focus:ring-orange-500 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                                  />
-                                  
-                                </label>
+                              <td className="px-2 sm:px-3 py-3 sm:py-4 text-center align-middle">
+                                <button
+                                  type="button"
+                                  disabled={isChecked}
+                                  onClick={() => {
+                                    if (isChecked) return;
+                                    const prev = JSON.parse(complexAnswer || '[]');
+                                    const newAns = prev.filter((a: any) => a.id !== item.id);
+                                    newAns.push({ id: item.id, isTrue: false });
+                                    setComplexAnswer(JSON.stringify(newAns));
+                                  }}
+                                  className={`w-full max-w-[100px] py-2 sm:py-2.5 px-2 rounded-xl text-xs sm:text-sm md:text-base font-black border-2 transition-all cursor-pointer disabled:cursor-default ${
+                                    isFalseChosen
+                                      ? 'bg-rose-600 border-rose-700 text-white shadow-md ring-2 ring-rose-300 scale-105'
+                                      : 'bg-rose-50/80 hover:bg-rose-100 border-rose-300 text-rose-800'
+                                  }`}
+                                >
+                                  ✕ Sai
+                                </button>
                               </td>
                             </tr>
                           );
                         })}
                       </tbody>
-                                        </table>
+                    </table>
                   </div>
                   {!isAnswerChecked && (
                     <button
@@ -1066,7 +1238,7 @@ export default function Player() {
                         handleAnswer(complexAnswer || '[]');
                       }}
                       disabled={isAnswerChecked}
-                      className="w-full py-3 sm:py-4 mt-2 bg-gradient-to-r from-orange-500 to-rose-500 hover:from-orange-600 hover:to-rose-600 disabled:from-gray-300 disabled:to-gray-400 text-white rounded-2xl font-bold text-lg transition-all shadow-lg active:scale-95 shrink-0"
+                      className="w-full py-3.5 sm:py-4 md:py-5 mt-3 sm:mt-4 bg-gradient-to-r from-orange-500 via-rose-500 to-pink-500 hover:from-orange-600 hover:to-rose-600 disabled:from-gray-300 disabled:to-gray-400 text-white rounded-2xl md:rounded-3xl font-black text-base sm:text-lg md:text-xl transition-all shadow-lg hover:shadow-xl active:scale-[0.98] shrink-0"
                     >
                       Gửi câu trả lời
                     </button>
@@ -1078,51 +1250,51 @@ export default function Player() {
         )}
 
         {currentQ.type === 'short_answer' && (
-          <div className="flex-1 min-h-0 flex flex-col gap-1.5 pb-1 overflow-y-auto">
+          <div className="flex-1 min-h-0 flex flex-col gap-2.5 pb-1 overflow-y-auto">
             <input
               type="text"
               value={shortAnswerText}
               onChange={e => setShortAnswerText(e.target.value)}
               disabled={isAnswerChecked}
               placeholder="Nhập câu trả lời của bạn..."
-              className="w-full p-2 sm:p-3 rounded-xl border-2 border-orange-200 focus:border-rose-500 outline-none text-[clamp(0.9rem,2vh,1.1rem)] font-medium bg-white"
+              className="w-full p-3.5 sm:p-4 md:p-5 rounded-2xl md:rounded-3xl border-2 border-amber-300 focus:border-rose-500 focus:ring-4 focus:ring-rose-200/60 outline-none text-base sm:text-lg md:text-xl font-bold bg-white shadow-md text-slate-800 placeholder:text-gray-400 transition-all"
               onKeyDown={e => e.key === 'Enter' && handleAnswer(shortAnswerText)}
             />
             <button
               onClick={() => {
-                  if (!shortAnswerText.trim()) {
-                    toast.error('Vui lòng nhập câu trả lời.');
-                    return;
-                  }
-                  handleAnswer(shortAnswerText);
-                }}
+                if (!shortAnswerText.trim()) {
+                  toast.error('Vui lòng nhập câu trả lời.');
+                  return;
+                }
+                handleAnswer(shortAnswerText);
+              }}
               disabled={isAnswerChecked}
-              className="w-full py-3 sm:py-4 bg-gradient-to-r from-orange-500 to-rose-500 hover:from-orange-600 hover:to-rose-600 disabled:from-gray-300 disabled:to-gray-400 text-white rounded-2xl font-bold text-lg transition-all shadow-lg active:scale-95"
+              className="w-full py-3.5 sm:py-4 md:py-5 bg-gradient-to-r from-orange-500 via-rose-500 to-pink-500 hover:from-orange-600 hover:to-rose-600 disabled:from-gray-300 disabled:to-gray-400 text-white rounded-2xl md:rounded-3xl font-black text-base sm:text-lg md:text-xl transition-all shadow-lg hover:shadow-xl active:scale-[0.98]"
             >
               Gửi câu trả lời
             </button>
             {isAnswerChecked && (
-              <div className={`mt-4 p-4 rounded-xl border-2 flex items-center justify-center gap-2 ${
+              <div className={`mt-4 p-4 sm:p-5 rounded-2xl md:rounded-3xl border-2 flex items-center justify-center gap-3 shadow-md ${
                 shouldHideAnswers
-                  ? 'bg-orange-50 border-orange-200 text-orange-700'
+                  ? 'bg-orange-50 border-orange-300 text-orange-900'
                   : shortAnswerText.trim().toLowerCase() === (currentQ.correctAnswer || '').trim().toLowerCase()
-                  ? 'bg-green-50 border-green-200 text-green-700'
-                  : 'bg-red-50 border-red-200 text-red-700'
+                  ? 'bg-emerald-50 border-emerald-400 text-emerald-900'
+                  : 'bg-rose-50 border-rose-400 text-rose-900'
               }`}>
                 {shouldHideAnswers ? (
                   <>
-                    <CheckCircle2 className="w-6 h-6 text-orange-500" />
-                    <h4 className="font-bold">Đã ghi nhận đáp án!</h4>
+                    <CheckCircle2 className="w-7 h-7 text-orange-500 shrink-0" />
+                    <h4 className="font-extrabold text-base sm:text-lg">Đã ghi nhận câu trả lời!</h4>
                   </>
                 ) : shortAnswerText.trim().toLowerCase() === (currentQ.correctAnswer || '').trim().toLowerCase() ? (
                   <>
-                    <CheckCircle2 className="w-6 h-6" />
-                    <h4 className="font-bold">Đã ghi nhận đáp án! (+10 điểm)</h4>
+                    <CheckCircle2 className="w-7 h-7 text-emerald-600 shrink-0" />
+                    <h4 className="font-extrabold text-base sm:text-lg">Tuyệt vời! Bạn trả lời chính xác (+10 điểm)</h4>
                   </>
                 ) : (
                   <>
-                    <XCircle className="w-6 h-6" />
-                    <h4 className="font-bold">Đã ghi nhận đáp án!</h4>
+                    <XCircle className="w-7 h-7 text-rose-600 shrink-0" />
+                    <h4 className="font-extrabold text-base sm:text-lg">Đã ghi nhận câu trả lời!</h4>
                   </>
                 )}
               </div>
@@ -1131,17 +1303,22 @@ export default function Player() {
         )}
 
         {currentQ.type === 'fill_blank' && (
-          <div className="flex-1 min-h-0 flex flex-col gap-1.5 pb-1 overflow-y-auto">
+          <div className="flex-1 min-h-0 flex flex-col gap-2 pb-1 overflow-y-auto">
             {currentQ.fillBlankItems && currentQ.fillBlankItems.length > 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 md:gap-5">
                 {currentQ.fillBlankItems.map((item, idx) => {
                   const currentAns = JSON.parse(complexAnswer || '[]').find((a: any) => a.id === item.id);
                   const isChecked = isAnswerChecked;
                   const isItemCorrect = isChecked ? item.acceptedAnswers?.some(a => a.trim().toLowerCase() === (currentAns?.text || '').trim().toLowerCase()) : null;
                   
                   return (
-                    <div key={item.id} className={`p-1.5 sm:p-2 bg-white rounded-xl border-2 shadow-sm ${shouldHideAnswers && isChecked ? 'border-orange-400 bg-orange-50' : !shouldHideAnswers && isChecked && isItemCorrect ? 'border-green-400 bg-green-50' : !shouldHideAnswers && isChecked && !isItemCorrect ? 'border-rose-400 bg-rose-50' : 'border-gray-200'}`}>
-                      <div className="font-bold text-sm sm:text-base text-gray-800 mb-1">{item.blankId}</div>
+                    <div key={item.id} className={`p-3.5 sm:p-4 md:p-5 bg-white/95 rounded-2xl md:rounded-3xl border-2 shadow-md transition-all ${shouldHideAnswers && isChecked ? 'border-orange-400 bg-orange-50/80' : !shouldHideAnswers && isChecked && isItemCorrect ? 'border-emerald-500 bg-emerald-50/80' : !shouldHideAnswers && isChecked && !isItemCorrect ? 'border-rose-400 bg-rose-50/80' : 'border-amber-200'}`}>
+                      <div className="font-black text-sm sm:text-base md:text-lg text-slate-800 mb-1.5 flex items-center justify-between">
+                        <span>Chỗ trống: {item.blankId}</span>
+                        {isChecked && !shouldHideAnswers && isItemCorrect && (
+                          <span className="text-emerald-600 text-xs font-black">✓ Đúng</span>
+                        )}
+                      </div>
                       <input
                         type="text"
                         value={currentAns?.text || ''}
@@ -1154,23 +1331,22 @@ export default function Player() {
                         }}
                         disabled={isChecked}
                         placeholder="Nhập đáp án..."
-                        className="w-full p-1.5 text-[clamp(0.85rem,2vh,1rem)] rounded-lg border-2 border-gray-200 focus:border-amber-500 outline-none transition-all"
+                        className="w-full p-2.5 sm:p-3 md:p-3.5 text-base sm:text-lg font-bold rounded-xl md:rounded-2xl border-2 border-gray-200 focus:border-amber-500 focus:ring-4 focus:ring-amber-200/50 outline-none transition-all bg-white"
                       />
-                      
                     </div>
                   );
                 })}
               </div>
             ) : currentQ.matchingPairs && currentQ.matchingPairs.length > 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 md:gap-5">
                 {currentQ.matchingPairs.map((pair, idx) => {
                   const currentAns = JSON.parse(complexAnswer || '[]').find((a: any) => a.left === pair.left);
                   const isChecked = isAnswerChecked;
                   const isItemCorrect = isChecked ? (currentAns?.right || '').trim().toLowerCase() === pair.right.trim().toLowerCase() : null;
                   
                   return (
-                    <div key={pair.id} className={`p-2 sm:p-3 bg-white rounded-xl border-2 shadow-sm ${shouldHideAnswers && isChecked ? 'border-orange-400 bg-orange-50' : !shouldHideAnswers && isChecked && isItemCorrect ? 'border-green-400 bg-green-50' : !shouldHideAnswers && isChecked && !isItemCorrect ? 'border-rose-400 bg-rose-50' : 'border-gray-200'}`}>
-                      <div className="font-bold text-sm sm:text-base text-gray-800 mb-1">{pair.left}</div>
+                    <div key={pair.id} className={`p-3.5 sm:p-4 md:p-5 bg-white/95 rounded-2xl md:rounded-3xl border-2 shadow-md transition-all ${shouldHideAnswers && isChecked ? 'border-orange-400 bg-orange-50/80' : !shouldHideAnswers && isChecked && isItemCorrect ? 'border-emerald-500 bg-emerald-50/80' : !shouldHideAnswers && isChecked && !isItemCorrect ? 'border-rose-400 bg-rose-50/80' : 'border-amber-200'}`}>
+                      <div className="font-black text-sm sm:text-base md:text-lg text-slate-800 mb-1.5">{pair.left}</div>
                       <input
                         type="text"
                         value={currentAns?.right || ''}
@@ -1183,9 +1359,8 @@ export default function Player() {
                         }}
                         disabled={isChecked}
                         placeholder="Nhập đáp án..."
-                        className="w-full p-1.5 text-[clamp(0.85rem,2vh,1rem)] rounded-lg border-2 border-gray-200 focus:border-amber-500 outline-none transition-all"
+                        className="w-full p-2.5 sm:p-3 md:p-3.5 text-base sm:text-lg font-bold rounded-xl md:rounded-2xl border-2 border-gray-200 focus:border-amber-500 focus:ring-4 focus:ring-amber-200/50 outline-none transition-all bg-white"
                       />
-                      
                     </div>
                   );
                 })}
@@ -1202,31 +1377,31 @@ export default function Player() {
                   }}
                   disabled={isAnswerChecked}
                   placeholder="Nhập câu trả lời..."
-                  className="w-full p-2 sm:p-3 rounded-xl border-2 border-orange-200 focus:border-rose-500 outline-none text-[clamp(0.9rem,2vh,1.1rem)] font-medium bg-white"
+                  className="w-full p-3.5 sm:p-4 md:p-5 rounded-2xl md:rounded-3xl border-2 border-amber-300 focus:border-rose-500 focus:ring-4 focus:ring-rose-200/60 outline-none text-base sm:text-lg md:text-xl font-bold bg-white shadow-md text-slate-800"
                   onKeyDown={e => e.key === 'Enter' && handleAnswer(shortAnswerText)}
                 />
                 {isAnswerChecked && (
-                  <div className={`mt-4 p-4 rounded-xl border-2 flex items-center justify-center gap-2 ${
+                  <div className={`mt-4 p-4 sm:p-5 rounded-2xl md:rounded-3xl border-2 flex items-center justify-center gap-3 shadow-md ${
                     shouldHideAnswers
-                      ? 'bg-orange-50 border-orange-200 text-orange-700'
+                      ? 'bg-orange-50 border-orange-300 text-orange-900'
                       : shortAnswerText.trim().toLowerCase() === (currentQ.correctAnswer || '').trim().toLowerCase()
-                      ? 'bg-green-50 border-green-200 text-green-700'
-                      : 'bg-red-50 border-red-200 text-red-700'
+                      ? 'bg-emerald-50 border-emerald-400 text-emerald-900'
+                      : 'bg-rose-50 border-rose-400 text-rose-900'
                   }`}>
                     {shouldHideAnswers ? (
                       <>
-                        <CheckCircle2 className="w-6 h-6 text-orange-500" />
-                        <h4 className="font-bold">Đã ghi nhận đáp án!</h4>
+                        <CheckCircle2 className="w-7 h-7 text-orange-500 shrink-0" />
+                        <h4 className="font-extrabold text-base sm:text-lg">Đã ghi nhận câu trả lời!</h4>
                       </>
                     ) : shortAnswerText.trim().toLowerCase() === (currentQ.correctAnswer || '').trim().toLowerCase() ? (
                       <>
-                        <CheckCircle2 className="w-6 h-6" />
-                        <h4 className="font-bold">Đã ghi nhận đáp án! (+10 điểm)</h4>
+                        <CheckCircle2 className="w-7 h-7 text-emerald-600 shrink-0" />
+                        <h4 className="font-extrabold text-base sm:text-lg">Tuyệt vời! Bạn trả lời chính xác (+10 điểm)</h4>
                       </>
                     ) : (
                       <>
-                        <XCircle className="w-6 h-6" />
-                        <h4 className="font-bold">Đã ghi nhận đáp án!</h4>
+                        <XCircle className="w-7 h-7 text-rose-600 shrink-0" />
+                        <h4 className="font-extrabold text-base sm:text-lg">Đã ghi nhận câu trả lời!</h4>
                       </>
                     )}
                   </div>
@@ -1262,7 +1437,7 @@ export default function Player() {
                   }
                 }}
                 disabled={isAnswerChecked}
-                className="shrink-0 w-full py-2 mt-1 bg-gradient-to-r from-orange-500 to-rose-500 hover:from-orange-600 hover:to-rose-600 disabled:from-gray-300 disabled:to-gray-400 text-white rounded-xl font-bold text-[clamp(0.9rem,2vh,1.1rem)] transition-all shadow-md active:scale-95"
+                className="shrink-0 w-full py-3.5 sm:py-4 md:py-5 mt-3 sm:mt-4 bg-gradient-to-r from-orange-500 via-rose-500 to-pink-500 hover:from-orange-600 hover:to-rose-600 disabled:from-gray-300 disabled:to-gray-400 text-white rounded-2xl md:rounded-3xl font-black text-base sm:text-lg md:text-xl transition-all shadow-lg hover:shadow-xl active:scale-[0.98]"
               >
                 Gửi câu trả lời
               </button>
@@ -1270,112 +1445,21 @@ export default function Player() {
           </div>
         )}
 
-        {currentQ.type === 'matching' && (() => {
-          const matchColors = [
-            'bg-blue-100 border-blue-400 text-blue-800',
-            'bg-pink-100 border-pink-400 text-pink-800',
-            'bg-green-100 border-green-400 text-green-800',
-            'bg-orange-100 border-orange-400 text-orange-800',
-            'bg-purple-100 border-purple-400 text-purple-800',
-            'bg-teal-100 border-teal-400 text-teal-800',
-          ];
-          return (
-          <div className="flex-1 min-h-0 flex flex-col gap-1.5 pb-1 overflow-y-auto">
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                {currentQ.matchingPairs?.map((pair, leftIdx) => {
-                  const isMatched = matchingPairs.find(p => p.left === pair.left);
-                  const colorClass = isMatched ? matchColors[leftIdx % matchColors.length] : '';
-                  return (
-                    <button
-                      key={`left-${pair.id}`}
-                      disabled={isAnswerChecked}
-                      onClick={() => {
-                        if (isMatched) {
-                          setMatchingPairs(matchingPairs.filter(p => p.left !== pair.left));
-                        } else {
-                          setSelectedLeft(selectedLeft === pair.left ? null : pair.left);
-                        }
-                      }}
-                      className={`w-full p-1.5 rounded-lg text-[clamp(0.8rem,1.8vh,0.95rem)] border-2 text-left font-medium transition-all ${
-                        isMatched ? colorClass :
-                        selectedLeft === pair.left ? 'bg-rose-50 border-rose-500 text-rose-700 shadow-md transform scale-105' :
-                        'bg-white border-orange-100 hover:border-orange-300'
-                      }`}
-                    >
-                      <span className="font-bold mr-2 opacity-70">{leftIdx + 1}.</span> {pair.left}
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="space-y-2">
-                {shuffledRight.map((rightObj, idx) => {
-                  const isMatched = matchingPairs.find(p => p.right === rightObj.text);
-                  let matchedLeftIdx = -1;
-                  if (isMatched) {
-                    matchedLeftIdx = currentQ.matchingPairs?.findIndex(p => p.left === isMatched.left) ?? -1;
-                  }
-                  const colorClass = matchedLeftIdx !== -1 ? matchColors[matchedLeftIdx % matchColors.length] : '';
-                  
-                  return (
-                    <button
-                      key={`right-${idx}`}
-                      disabled={isAnswerChecked}
-                      onClick={() => {
-                        if (isMatched) {
-                          setMatchingPairs(matchingPairs.filter(p => p.right !== rightObj.text));
-                        } else if (selectedLeft) {
-                          const leftIndex = currentQ.matchingPairs?.findIndex(p => p.left === selectedLeft);
-                          const rightIndex = idx;
-                          
-                          const newShuffledRight = [...shuffledRight];
-                          if (leftIndex !== undefined && leftIndex !== -1) {
-                            // Swap items to align them horizontally!
-                            const temp = newShuffledRight[leftIndex];
-                            newShuffledRight[leftIndex] = newShuffledRight[rightIndex];
-                            newShuffledRight[rightIndex] = temp;
-                            setShuffledRight(newShuffledRight);
-                          }
-
-                          const newPairs = [...matchingPairs, { left: selectedLeft, right: rightObj.text }];
-                          setMatchingPairs(newPairs);
-                          setSelectedLeft(null);
-                        }
-                      }}
-                      className={`w-full p-1.5 rounded-lg border-2 text-left font-medium text-[clamp(0.8rem,1.8vh,0.95rem)] transition-all ${
-                        isMatched ? colorClass :
-                        'bg-white border-orange-100 hover:border-orange-300'
-                      }`}
-                    >
-                      <span className="font-bold mr-2 opacity-70">{rightObj.letter}.</span> {rightObj.text}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-            {!isAnswerChecked && (
-              <button
-                onClick={() => {
-                  if (matchingPairs.length < currentQ.matchingPairs.length) {
-                    toast.error('Vui lòng nối tất cả các ý.');
-                    return;
-                  }
-                  handleAnswer(JSON.stringify(matchingPairs));
-                }}
-                disabled={isAnswerChecked}
-                className="w-full py-3 sm:py-4 mt-4 bg-gradient-to-r from-orange-500 to-rose-500 hover:from-orange-600 hover:to-rose-600 disabled:from-gray-300 disabled:to-gray-400 text-white rounded-2xl font-bold text-lg transition-all shadow-lg active:scale-95"
-              >
-                Gửi câu trả lời
-              </button>
-            )}
-            {isAnswerChecked && (
-              <div className="mt-4 p-4 rounded-xl border-2 flex items-center justify-center gap-2 bg-gray-50 border-gray-200 text-gray-700">
-                <CheckCircle2 className="w-6 h-6 text-green-500" />
-                <h4 className="font-bold">Đã ghi nhận đáp án!</h4>
-              </div>
-            )}
-          </div>
-        )})()}
+        {currentQ.type === 'matching' && (
+          <MatchingQuestionView
+            currentQ={currentQ}
+            shuffledRight={shuffledRight}
+            matchingPairs={matchingPairs}
+            onChange={(newPairs) => {
+              setMatchingPairs(newPairs);
+              answersRef.current.matchingPairs = newPairs;
+            }}
+            onSubmit={() => {
+              handleAnswer(JSON.stringify(matchingPairs));
+            }}
+            isAnswerChecked={isAnswerChecked}
+          />
+        )}
 
       </main>
     </div>

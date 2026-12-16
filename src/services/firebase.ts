@@ -1,5 +1,5 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, signInAnonymously } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 
@@ -56,3 +56,17 @@ export const logOut = async () => {
     throw error;
   }
 };
+
+export const ensureAnonymousAuth = async () => {
+  if (!auth.currentUser) {
+    try {
+      const userCred = await signInAnonymously(auth);
+      return userCred.user;
+    } catch (error) {
+      console.warn("Direct unauthenticated mode active:", error);
+      return null;
+    }
+  }
+  return auth.currentUser;
+};
+

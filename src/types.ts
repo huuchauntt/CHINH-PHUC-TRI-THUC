@@ -37,9 +37,13 @@ export interface Question {
   timeLimit?: number;
   question: string;
   optionA?: string;
+  optionAImageUrl?: string;
   optionB?: string;
+  optionBImageUrl?: string;
   optionC?: string;
+  optionCImageUrl?: string;
   optionD?: string;
+  optionDImageUrl?: string;
   correctAnswer?: string;
   matchingPairs?: MatchingPair[];
   trueFalseItems?: TrueFalseItem[];

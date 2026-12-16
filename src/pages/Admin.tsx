@@ -13,6 +13,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { getDirectMediaUrl } from '../lib/utils';
 import { logOut } from '../services/firebase';
 import GasGuideModal from '../components/GasGuideModal';
+import { MathRichInput } from '../components/MathRichInput';
 
 export default function Admin() {
   const navigate = useNavigate();
@@ -574,6 +575,22 @@ export default function Admin() {
     }
   };
 
+  const handleOptionImageUpload = async (file: File, opt: 'A' | 'B' | 'C' | 'D') => {
+    try {
+      const url = await uploadMedia(file);
+      const field = `option${opt}ImageUrl` as keyof Question;
+      setManualQuestion(prev => ({
+        ...prev,
+        [field]: url
+      }));
+      toast.success(`Tải ảnh đáp án ${opt} thành công!`);
+    } catch (error: any) {
+      if (error.message !== 'GAS URL not configured' && !error.message?.includes('unauthorized')) {
+        toast.error('Lỗi: ' + error.message);
+      }
+    }
+  };
+
   const handleMediaUrlPaste = (questionIndex: number, type: 'image' | 'audio' | 'video') => {
     const url = prompt(`Nhập link (URL) ${type === 'image' ? 'ảnh' : type === 'audio' ? 'âm thanh' : 'video'}:\n(Bạn có thể dán link từ web, YouTube...)`);
     if (url && url.trim()) {
@@ -596,9 +613,7 @@ export default function Admin() {
   };
 
 
-  const handleQuestionChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    const val = e.target.value;
-    
+  const handleQuestionChange = (val: string) => {
     if (manualQuestion.type === 'fill_blank') {
       const underscoreMatch = val.match(/___/g);
       const bracketMatch = val.match(/\[\d+\]/g);
@@ -2353,11 +2368,10 @@ export default function Admin() {
                       <HelpCircle size={18} className="text-blue-500"/> Nội dung câu hỏi
                     </h4>
                     <div>
-                      <textarea 
-                        value={manualQuestion.question}
+                      <MathRichInput 
+                        value={manualQuestion.question || ''}
                         onChange={handleQuestionChange}
                         placeholder={manualQuestion.type === 'fill_blank' ? "Nhập câu hỏi, dùng ___ để tạo chỗ trống..." : "Nhập nội dung câu hỏi..."}
-                        className="w-full px-4 py-3 bg-gray-50 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:bg-white outline-none min-h-[100px] text-base resize-y transition-all"
                       />
                       {manualQuestion.type === 'fill_blank' && (
                         <p className="text-xs text-blue-600 mt-2 flex items-center gap-1">
@@ -2378,23 +2392,49 @@ export default function Admin() {
                       <div className="space-y-3">
                         {['A', 'B', 'C', 'D'].map((opt) => {
                           const isCorrect = manualQuestion.correctAnswer === opt;
+                          const imageUrlField = `option${opt}ImageUrl` as keyof Question;
+                          const imageUrl = manualQuestion[imageUrlField] as string | undefined;
+
                           return (
-                            <div key={opt} className={`flex items-center gap-3 p-3 rounded-xl border-2 transition-all ${isCorrect ? 'border-green-500 bg-green-50' : 'border-gray-200 bg-white hover:border-amber-300'}`}>
-                              <button
-                                type="button"
-                                onClick={() => setManualQuestion({...manualQuestion, correctAnswer: opt as any})}
-                                className={`w-8 h-8 rounded-full flex items-center justify-center font-bold shrink-0 transition-colors ${isCorrect ? 'bg-green-500 text-white shadow-sm' : 'bg-gray-100 text-gray-500 hover:bg-gray-200'}`}
-                              >
-                                {opt}
-                              </button>
-                              <input 
-                                type="text" 
-                                placeholder={`Nhập đáp án ${opt}...`}
-                                value={manualQuestion[`option${opt}` as keyof Question] as string}
-                                onChange={(e) => setManualQuestion({...manualQuestion, [`option${opt}`]: e.target.value})}
-                                className="flex-1 bg-transparent outline-none text-gray-800 placeholder-gray-400 font-medium"
-                              />
-                              {isCorrect && <CheckCircle2 className="text-green-500 shrink-0" size={20} />}
+                            <div key={opt} className={`flex flex-col gap-2 p-3 rounded-xl border-2 transition-all ${isCorrect ? 'border-green-500 bg-green-50' : 'border-gray-200 bg-white hover:border-amber-300'}`}>
+                              <div className="flex items-center gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() => setManualQuestion({...manualQuestion, correctAnswer: opt as any})}
+                                  className={`w-8 h-8 rounded-full flex items-center justify-center font-bold shrink-0 transition-colors ${isCorrect ? 'bg-green-500 text-white shadow-sm' : 'bg-gray-100 text-gray-500 hover:bg-gray-200'}`}
+                                >
+                                  {opt}
+                                </button>
+                                <input 
+                                  type="text" 
+                                  placeholder={`Nhập đáp án ${opt}...`}
+                                  value={manualQuestion[`option${opt}` as keyof Question] as string}
+                                  onChange={(e) => setManualQuestion({...manualQuestion, [`option${opt}`]: e.target.value})}
+                                  className="flex-1 bg-transparent outline-none text-gray-800 placeholder-gray-400 font-medium"
+                                />
+                                {isCorrect && <CheckCircle2 className="text-green-500 shrink-0" size={20} />}
+                              </div>
+                              <div className="flex items-center gap-2 pl-11">
+                                <div className="flex-1 flex gap-2">
+                                  <label className="shrink-0 cursor-pointer text-xs font-medium text-amber-600 hover:text-amber-700 bg-amber-50 hover:bg-amber-100 px-2 py-1.5 rounded transition-colors flex items-center justify-center border border-amber-200">
+                                    <ImageIcon size={14} className="mr-1" />
+                                    Tải ảnh
+                                    <input type="file" accept="image/*" className="hidden" onChange={(e) => {
+                                      if (e.target.files?.[0]) handleOptionImageUpload(e.target.files[0], opt as 'A'|'B'|'C'|'D');
+                                    }} />
+                                  </label>
+                                  <input 
+                                    type="text" 
+                                    value={imageUrl || ''}
+                                    onChange={(e) => setManualQuestion({...manualQuestion, [imageUrlField]: e.target.value})}
+                                    placeholder="Hoặc dán URL..."
+                                    className="flex-1 px-3 py-1.5 bg-gray-50 border border-gray-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:bg-white outline-none text-xs transition-all"
+                                  />
+                                </div>
+                                {imageUrl && (
+                                  <img src={getDirectMediaUrl(imageUrl, 'image')} alt={`Option ${opt}`} className="w-8 h-8 object-cover rounded border border-gray-200" referrerPolicy="no-referrer" />
+                                )}
+                              </div>
                             </div>
                           );
                         })}
